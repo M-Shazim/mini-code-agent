@@ -1029,8 +1029,10 @@ class MainWindow(QMainWindow):
 
 def main():
     if sys.platform.startswith("linux"):
-        # the desktop's own file and folder pickers instead of Qt's basic one
-        os.environ.setdefault("QT_QPA_PLATFORMTHEME", "xdgdesktopportal")
+        # the desktop's own file and folder pickers instead of Qt's basic one. Themes made for
+        # other Qt versions (e.g. qt5ct) cannot load here and would leave us with the basic one.
+        if os.environ.get("QT_QPA_PLATFORMTHEME") not in ("gtk3", "xdgdesktopportal"):
+            os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Mini Code Agent")
     app.setStyle(NoButtonIcons("Fusion"))
