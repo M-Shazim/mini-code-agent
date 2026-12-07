@@ -4,6 +4,7 @@ Chats are saved as JSON in ~/.mini_agent/chats so they can be reopened from the 
 """
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -136,6 +137,7 @@ class Session:
             result = self.agent.send(message)
         finally:
             self.save()  # keep the chat even if the model call failed
+            shutil.rmtree(self.workspace / ".tmp", ignore_errors=True)  # temp files from commands
         result["seconds"] = round(time.time() - started)
         self._event("done", json.dumps({k: result[k] for k in ("status", "turns", "seconds")}
                                        | {"cost": self.agent.cost}))

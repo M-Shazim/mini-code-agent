@@ -228,7 +228,8 @@ class Tools:
         tmp = self.root / ".tmp"
         tmp.mkdir(exist_ok=True)
         env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp),
-                   PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
+                   PYTEST_ADDOPTS="-p no:cacheprovider")  # no .pytest_cache left in the project
         return env
 
     # ---- dispatch ----

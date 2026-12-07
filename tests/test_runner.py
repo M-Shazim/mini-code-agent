@@ -98,3 +98,12 @@ def test_missing_attachment_stops_before_the_model(tmp_path):
     with pytest.raises(FileNotFoundError):
         Session(tmp_path / "ws", llm).send("build", [tmp_path / "nope.md"])
     assert llm.seen == []
+
+
+def test_temp_folder_is_removed_after_a_message(tmp_path):
+    ws = tmp_path / "ws"
+    session = Session(ws, fake([answer("ok")]))
+    (ws / ".tmp").mkdir()
+    (ws / ".tmp" / "junk.txt").write_text("x")
+    session.send("hi")
+    assert not (ws / ".tmp").exists()
