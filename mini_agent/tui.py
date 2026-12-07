@@ -159,7 +159,7 @@ class AgentTUI(App):
             self.note("\n".join(text.strip().splitlines()[-6:]), cls)
         elif kind == "error":
             self.note(f"✗ {text}", "error")
-        elif kind == "spec":
+        elif kind in ("spec", "check"):
             self.note(f"📐 {text}")
         elif kind == "turn":
             self.update_bars(float(text.rsplit("total $", 1)[-1].rstrip(")")))

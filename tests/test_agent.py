@@ -118,3 +118,27 @@ def test_thinking_is_shown(tmp_path):
     agent, _, events = make_agent(tmp_path, [{"role": "assistant", "reasoning_content": "let me plan", "content": "ok"}])
     agent.send("task")
     assert ("thinking", "let me plan") in events
+
+
+def test_claimed_command_that_fails_is_sent_back(tmp_path):
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "app.py").write_text("raise SystemExit('broken start')\n")
+    agent, llm, events = make_agent(tmp_path, [
+        answer("Done. Start it with `python app.py`."),
+        tool_reply(call("write_file", {"path": "app.py", "content": "print('ok')\n"})),
+        answer("Fixed. Start it with `python app.py`."),
+    ])
+    result = agent.send("build")
+    assert result["answer"] == "Fixed. Start it with `python app.py`."
+    sent_back = llm.seen[1][-1]["content"]
+    assert sent_back.startswith("[automatic check by the app]") and "broken start" in sent_back
+    assert ("check", "checked 1 command(s) from the answer that were not run: all fine") in events
+
+
+def test_commands_already_run_are_not_checked_again(tmp_path):
+    agent, llm, events = make_agent(tmp_path, [
+        tool_reply(call("run_command", {"command": "python  -c pass"})),
+        answer("All good: `python -c pass` and `pip install x`."),
+    ])
+    agent.send("check")
+    assert not [e for e in events if e[0] == "check"]  # ran it already; pip is not ours to run

@@ -704,7 +704,7 @@ class MainWindow(QMainWindow):
                 self.tests_text = f"tests {found.get('passed', 0)} passed, {found.get('failed', 0)} failed"
         elif kind == "error":
             self._add(label(text, "error"))
-        elif kind == "spec":
+        elif kind in ("spec", "check"):
             self._add(label(text, "info"))
         elif kind == "turn":
             self.turns += 1
