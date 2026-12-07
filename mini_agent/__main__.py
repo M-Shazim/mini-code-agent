@@ -1,0 +1,39 @@
+"""Command line: python -m mini_agent <Architecture_Documentation.md> <Architecture_View.md> -o <out>"""
+import argparse
+import os
+
+from mini_agent.llm import LLM, PROVIDERS, load_env
+from mini_agent.runner import run_job
+
+KEY_VARS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY", "zen": "OPENCODE_API_KEY"}
+
+
+def ask_terminal(question):
+    answer = input(f"\n{question}\n[o]nce / [a]ll for this run / [d]eny: ").strip().lower()
+    return {"o": "once", "a": "run"}.get(answer[:1], "deny")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="python -m mini_agent")
+    p.add_argument("doc")
+    p.add_argument("view")
+    p.add_argument("-o", "--out", required=True)
+    p.add_argument("--provider", default="deepseek", choices=list(PROVIDERS))
+    p.add_argument("--model", help="default: the provider's DeepSeek V4 Pro")
+    p.add_argument("--no-thinking", action="store_true")
+    p.add_argument("--yes", action="store_true", help="allow commands for this run without asking")
+    args = p.parse_args()
+
+    load_env()
+    key = os.environ.get(KEY_VARS[args.provider])
+    if not key:
+        p.error(f"set {KEY_VARS[args.provider]} (in the environment or .env)")
+    llm = LLM(key, args.provider, args.model, thinking=not args.no_thinking)
+    ask = (lambda q: "run" if q.startswith("The agent wants to run") else ask_terminal(q)) if args.yes else ask_terminal
+    result = run_job(args.doc, args.view, args.out, llm, ask=ask)
+    print(f"\n{result['status']}: {result['turns']} turns, ${result['cost']:.4f}, {result['seconds']}s")
+    print(result["answer"])
+
+
+if __name__ == "__main__":
+    main()

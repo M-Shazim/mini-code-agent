@@ -61,6 +61,8 @@ class Agent:
             result = self.tools.run(name, args)
         if result.startswith("Error"):
             self.on_event("error", result[:300])
+        elif name == "run_command":
+            self.on_event("output", result[-800:])  # the end has the test summary
         return result
 
     def _result(self, status, turns, answer):
