@@ -191,3 +191,16 @@ def test_task_list_is_saved_and_checked(tmp_path):
     assert "reason" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "dropped"}]})
     assert "use one of" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "finished"}]})
     assert len(tools.read_tasks()) == 3
+
+
+def test_search_finds_lines_in_the_workspace(tmp_path):
+    tools, out, _ = make(tmp_path)
+    (out / "pkg").mkdir(parents=True)
+    (out / "pkg" / "game.py").write_text("class Game:\n    def score(self):\n        return 1\n")
+    (out / "notes.md").write_text("score rules\n")
+    (out / ".mini_agent").mkdir()
+    (out / ".mini_agent" / "memory.md").write_text("def score\n")  # internal files are not searched
+    assert tools.run("search", {"pattern": r"def score"}) == "pkg/game.py:2: def score(self):"
+    assert tools.run("search", {"pattern": "score", "path": "notes.md"}) == "notes.md:1: score rules"
+    assert tools.run("search", {"pattern": "score("}).startswith("pkg/game.py:2:")  # bad regex: plain text
+    assert tools.run("search", {"pattern": "nothing here"}) == "no matches"

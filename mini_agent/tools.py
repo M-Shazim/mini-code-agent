@@ -21,6 +21,7 @@ SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
+MAX_HITS = 100          # search results
 COMMAND_TIMEOUT = 120    # seconds
 MEMORY_FILE = ".mini_agent/memory.md"  # the agent's notes about this workspace
 TASKS_FILE = ".mini_agent/tasks.json"  # the task list for the current piece of work
@@ -39,6 +40,23 @@ SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "nod
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
 TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "search",
+            "description": "Find text in the workspace files, like grep -n. Returns 'file:line: text' for each "
+                           "match. pattern is a Python regular expression (plain text works too). Use it to find "
+                           "where something is defined or used instead of reading whole files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string", "description": "folder or file to search, default the workspace"},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -225,6 +243,29 @@ class Tools:
                 break
         return "\n".join(files) or "(empty)"
 
+    def search(self, pattern, path="."):
+        base = self.check_read_path(path)
+        try:
+            regex = re.compile(pattern)
+        except re.error:
+            regex = re.compile(re.escape(pattern))  # not a valid regex: search for the plain text
+        files = [base] if base.is_file() else sorted(base.rglob("*"))
+        hits = []
+        for f in files:
+            if not f.is_file() or any(part in SKIP_DIRS for part in f.relative_to(self.root).parts):
+                continue
+            try:
+                lines = f.read_text(encoding="utf-8").splitlines()
+            except (UnicodeDecodeError, OSError):
+                continue  # binary or unreadable file
+            name = str(f.relative_to(self.root)).replace("\\", "/")
+            for number, line in enumerate(lines, 1):
+                if regex.search(line):
+                    hits.append(f"{name}:{number}: {line.strip()[:200]}")
+                    if len(hits) >= MAX_HITS:
+                        return "\n".join(hits) + f"\n... stopped at {MAX_HITS} matches; search more narrowly"
+        return "\n".join(hits) or "no matches"
+
     def read_file(self, path):
         p = self.check_read_path(path)
         if not p.is_file():
@@ -376,6 +417,7 @@ class Tools:
             "edit_file": self.edit_file,
             "run_command": self.run_command,
             "remember": self.remember,
+            "search": self.search,
             "update_tasks": self.update_tasks,
         }.get(name)
         if func is None:
