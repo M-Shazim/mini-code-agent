@@ -107,6 +107,9 @@ class Session:
         """One user message (with optional attached files). Returns the agent's result dict."""
         self.agent.stop = stop or threading.Event()
         attachments = [str(Path(a).resolve()) for a in attachments]
+        missing = [a for a in attachments if not Path(a).is_file()]
+        if missing:  # stop before spending model calls on files the agent cannot read
+            raise FileNotFoundError(f"attached file not found: {', '.join(missing)}")
         for path in attachments:
             self.tools.allowed_outside.add(Path(path))  # the user handed these over, no need to ask
 

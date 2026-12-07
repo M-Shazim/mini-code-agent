@@ -90,3 +90,11 @@ def test_terminal_question_without_input_denies(monkeypatch):
         raise EOFError
     monkeypatch.setattr("builtins.input", no_input)
     assert ask_terminal("read outside?") == "deny"
+
+
+def test_missing_attachment_stops_before_the_model(tmp_path):
+    import pytest
+    llm = fake([answer("should not be called")])
+    with pytest.raises(FileNotFoundError):
+        Session(tmp_path / "ws", llm).send("build", [tmp_path / "nope.md"])
+    assert llm.seen == []
