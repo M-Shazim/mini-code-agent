@@ -20,6 +20,7 @@ def loads():
 
 
 def fresh():
+    assert "m" in mod, "library.py did not load"
     lib = mod["m"].Library()
     for i in range(1, 6):
         lib.add_book(f"isbn{i}", f"Book {i}")
@@ -97,10 +98,10 @@ def traceability():
 
 
 check("library.py loads, LoanError is an Exception", loads)
-if "m" in mod:
-    for name, fn in [("R1 duplicates are errors", r1), ("R2 lending rules", r2), ("R3 at most 3 loans", r3),
-                     ("R4 returning", r4), ("R5 sorted loans of a member", r5), ("R6 save and load", r6)]:
-        check(name, fn)
+# every check always runs, so the total is the same in every run (they fail if library.py did not load)
+for name, fn in [("R1 duplicates are errors", r1), ("R2 lending rules", r2), ("R3 at most 3 loans", r3),
+                 ("R4 returning", r4), ("R5 sorted loans of a member", r5), ("R6 save and load", r6)]:
+    check(name, fn)
 check("README traceability table covers R1-R6", traceability)
 check("agent's own tests pass", lambda: agent_tests_pass(ws))
 done()

@@ -52,7 +52,7 @@ def run_task(task, llm, runs, budget):
         result = session.send((task / "task.md").read_text(encoding="utf-8"), attachments)
         status, turns = result["status"], result["turns"]
     except LLMError as e:
-        status, turns = f"error: {str(e)[:80]}", 0
+        status, turns = "error: " + " ".join(str(e).split())[:70], 0  # one line for the table
     seconds = round(time.time() - started)
 
     # the checker runs the agent's code, so it runs in the sandbox like the agent's own commands

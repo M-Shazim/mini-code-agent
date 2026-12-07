@@ -20,6 +20,7 @@ def widgets(w):
 
 
 def visible_texts():
+    assert "root" in state, "build(root) did not work"
     state["root"].update()
     texts = []
     for w in widgets(state["root"]):
@@ -32,6 +33,7 @@ def visible_texts():
 
 
 def click(text):
+    assert "root" in state, "build(root) did not work"
     state["root"].update()
     for w in widgets(state["root"]):
         try:
@@ -103,12 +105,13 @@ def back_to_menu_and_restart():
 
 
 check("build(root) creates the app", builds)
+# every check always runs, so the total is the same in every run (they fail if build() did not work)
+check("menu shows only the menu", menu_only)
+check("Start shows question 1 and hides the menu", first_question_only)
+check("answering moves through every question", answer_all)
+check("result shows the score and hides questions", result_shown)
+check("Menu goes back and a new quiz starts at 0", back_to_menu_and_restart)
 if "root" in state:
-    check("menu shows only the menu", menu_only)
-    check("Start shows question 1 and hides the menu", first_question_only)
-    check("answering moves through every question", answer_all)
-    check("result shows the score and hides questions", result_shown)
-    check("Menu goes back and a new quiz starts at 0", back_to_menu_and_restart)
     state["root"].destroy()
 check("agent's own tests pass", lambda: agent_tests_pass(ws))
 check("README exists", lambda: has_readme(ws))
