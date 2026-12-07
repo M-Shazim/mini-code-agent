@@ -59,7 +59,7 @@ def test_edit_file_must_match_once(tmp_path):
 
 
 def test_run_command(tmp_path):
-    t, out, _ = make(tmp_path)
+    t, out, _ = make(tmp_path, answer="run")
     t.run("write_file", {"path": "hello.py", "content": "print('hi')\n"})
     assert t.run("run_command", {"command": "python hello.py"}) == "exit code 0\nhi"
     assert "only python and pytest" in t.run("run_command", {"command": "rm -rf ."})
@@ -68,10 +68,58 @@ def test_run_command(tmp_path):
 
 
 def test_pytest_runs_in_output_folder(tmp_path):
-    t, _, _ = make(tmp_path)
-    t.run("write_file", {"path": "test_ok.py", "content": "def test_ok():\n    assert 1 + 1 == 2\n"})
+    t, _, _ = make(tmp_path, answer="run")
+    t.run("write_file", {"path": "test_ok.py", "content": "def test_ok(tmp_path):\n"
+                                                         "    (tmp_path / 'f').write_text('x')\n"})
     result = t.run("run_command", {"command": "pytest -q"})
     assert result.startswith("exit code 0") and "1 passed" in result
+
+
+def test_commands_need_permission(tmp_path):
+    t, _, asked = make(tmp_path)  # no ask function -> deny
+    assert "user denied" in t.run("run_command", {"command": "python -c pass"})
+
+    t, _, asked = make(tmp_path, answer="once")
+    t.run("run_command", {"command": "python -c pass"})
+    t.run("run_command", {"command": "python -c pass"})
+    assert len(asked) == 2
+
+    t, _, asked = make(tmp_path, answer="run")
+    t.run("run_command", {"command": "python -c pass"})
+    t.run("run_command", {"command": "python -c pass"})
+    assert len(asked) == 1  # asked once, then allowed for the whole run
+
+
+def test_generated_code_cannot_escape(tmp_path):
+    t, out, _ = make(tmp_path, answer="run")
+    code = (
+        "import os, socket, subprocess\n"
+        "for name, fn in [\n"
+        "    ('write', lambda: open('../evil.txt', 'w')),\n"
+        "    ('delete', lambda: os.remove('../victim.txt')),\n"
+        "    ('process', lambda: subprocess.run(['ls'])),\n"
+        "    ('network', lambda: socket.create_connection(('1.1.1.1', 80), timeout=2)),\n"
+        "]:\n"
+        "    try:\n"
+        "        fn(); print(name, 'ALLOWED')\n"
+        "    except OSError:\n"
+        "        print(name, 'blocked')\n"
+    )
+    (tmp_path / "victim.txt").write_text("keep me")
+    t.run("write_file", {"path": "escape.py", "content": code})
+    result = t.run("run_command", {"command": "python escape.py"})
+    assert "ALLOWED" not in result, result
+    assert result.count("blocked") == 4
+    assert not (tmp_path / "evil.txt").exists()
+    assert (tmp_path / "victim.txt").read_text() == "keep me"
+
+
+def test_api_keys_are_not_passed_to_commands(tmp_path, monkeypatch):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-secret")
+    t, _, _ = make(tmp_path, answer="run")
+    result = t.run("run_command", {"command": "python -c \"print(sorted(__import__('os').environ))\""})
+    assert result.startswith("exit code 0") and "PATH" in result
+    assert "DEEPSEEK_API_KEY" not in result
 
 
 def test_bad_calls_return_errors(tmp_path):

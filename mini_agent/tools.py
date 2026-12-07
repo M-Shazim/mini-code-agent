@@ -5,16 +5,22 @@ Rules:
 - reading outside the output folder needs the user's OK
 - commands run inside the output folder, only python/pytest, with a timeout
 """
+import os
 import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+from mini_agent import sandbox
+
+GUARD = Path(__file__).with_name("guard.py")
+SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
+
 MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
 COMMAND_TIMEOUT = 120    # seconds
-SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
+SKIP_DIRS = {".git", ".tmp", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 SHELL_TRICKS = re.compile(r"[;&|<>`$]")  # no chaining, pipes, redirects or substitution
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
@@ -102,16 +108,19 @@ def truncate(text, limit=MAX_OUTPUT):
 
 def python_cmd():
     # shortcut: uses the current interpreter; the Windows .exe needs its own entry point (step 9)
+    # that can run guard.py, since target PCs have no Python
     return [sys.executable]
 
 
 class Tools:
     def __init__(self, root, ask=None):
-        """root: the output folder. ask(question) -> 'once' | 'run' | 'deny' (None means deny)."""
+        """root: the output folder. ask(question) -> 'once' | 'run' | 'deny' (None means deny).
+        Reading outside the folder and running commands both go through ask()."""
         self.root = Path(root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.ask = ask
         self.allowed_outside = set()  # paths the user allowed "for this run"
+        self.commands_allowed = False   # user chose "allow for this run" for commands
 
     # ---- path checks ----
 
@@ -191,17 +200,39 @@ class Tools:
         if not args:
             raise ToolError("empty command")
         if args[0] in ("python", "python3", "py"):
-            args = python_cmd() + args[1:]
+            args = args[1:]
         elif args[0] == "pytest":
-            args = python_cmd() + ["-m", "pytest"] + args[1:]
+            args = ["-m", "pytest"] + args[1:]
         else:
             raise ToolError("only python and pytest commands are allowed")
+        if not args:
+            raise ToolError("give a script or -m module to run")
+        self.check_command(command)
+        # every command runs under the guard, inside the OS sandbox when available
+        full = python_cmd() + [str(GUARD), str(self.root)] + args
         try:
-            r = subprocess.run(args, cwd=self.root, capture_output=True, text=True,
-                               timeout=COMMAND_TIMEOUT, encoding="utf-8", errors="replace")
+            code, output = sandbox.run(full, self.root, COMMAND_TIMEOUT, self.command_env())
         except subprocess.TimeoutExpired:
             raise ToolError(f"command timed out after {COMMAND_TIMEOUT}s (a GUI window left open?)")
-        return f"exit code {r.returncode}\n{r.stdout}{r.stderr}".strip()
+        return f"exit code {code}\n{output}".strip()
+
+    def check_command(self, command):
+        if self.commands_allowed:
+            return
+        answer = self.ask(f"The agent wants to run:\n{command}") if self.ask else "deny"
+        if answer == "run":
+            self.commands_allowed = True
+        elif answer != "once":
+            raise ToolError(f"user denied running: {command}")
+
+    def command_env(self):
+        """Environment for commands: no API keys, temp files inside the output folder."""
+        env = {k: v for k, v in os.environ.items() if not any(w in k.upper() for w in SECRET_WORDS)}
+        tmp = self.root / ".tmp"
+        tmp.mkdir(exist_ok=True)
+        env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
+        return env
 
     # ---- dispatch ----
 
