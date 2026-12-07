@@ -8,7 +8,7 @@ MAX_TURNS = 60
 
 
 class Agent:
-    def __init__(self, llm, tools, cost_limit=COST_LIMIT, max_turns=MAX_TURNS, on_event=None):
+    def __init__(self, llm, tools, cost_limit=COST_LIMIT, max_turns=MAX_TURNS, on_event=None, stop=None):
         self.llm = llm
         self.tools = tools
         self.cost_limit = cost_limit
@@ -16,13 +16,13 @@ class Agent:
         self.on_event = on_event or (lambda kind, text: print(f"[{kind}] {text}"))
         self.cost = 0.0
         self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
-        self.stop_requested = False  # set from the GUI's Stop button
+        self.stop = stop  # threading.Event, set by the GUI's Stop button
 
     def run(self, system_prompt, task):
         """Returns a dict: status ('done', 'budget', 'max_turns', 'stopped'), turns, cost, answer."""
         messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
         for turn in range(1, self.max_turns + 1):
-            if self.stop_requested:
+            if self.stop is not None and self.stop.is_set():
                 return self._result("stopped", turn - 1, "stopped by user")
             # stop before a call that could push us over the limit
             if self.cost + self.biggest_call > self.cost_limit:

@@ -1,6 +1,8 @@
-"""Command line: python -m mini_agent <Architecture_Documentation.md> <Architecture_View.md> -o <out>"""
+"""python -m mini_agent             -> desktop window (also what the .exe does on double-click)
+python -m mini_agent DOC VIEW -o OUT -> command line run"""
 import argparse
 import os
+import sys
 
 from mini_agent.llm import LLM, PROVIDERS, load_env
 from mini_agent.runner import run_job
@@ -14,6 +16,10 @@ def ask_terminal(question):
 
 
 def main():
+    if len(sys.argv) == 1:
+        from mini_agent import gui
+        load_env()
+        return gui.main()
     p = argparse.ArgumentParser(prog="python -m mini_agent")
     p.add_argument("doc")
     p.add_argument("view")

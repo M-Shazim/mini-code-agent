@@ -1,4 +1,5 @@
 import json
+import threading
 
 from mini_agent.agent import Agent
 from mini_agent.tools import Tools
@@ -97,6 +98,7 @@ def test_max_turns(tmp_path):
 
 def test_stop_button(tmp_path):
     agent, llm, _ = make_agent(tmp_path, [answer("never used")])
-    agent.stop_requested = True
+    agent.stop = threading.Event()
+    agent.stop.set()
     assert agent.run("system", "task")["status"] == "stopped"
     assert llm.seen == []

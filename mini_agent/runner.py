@@ -10,7 +10,7 @@ from mini_agent.prompts import system_prompt, task_prompt
 from mini_agent.tools import Tools
 
 
-def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00):
+def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00, stop=None):
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "agent_log.txt"
@@ -30,7 +30,7 @@ def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_lim
         event("start", f"model {llm.model} via {llm.provider}, sandbox: {sandbox.mode()}, "
                        f"{len(spec['architecture'])} sections, {len(spec['diagrams'])} diagrams")
 
-        agent = Agent(llm, Tools(out, ask=ask), cost_limit=cost_limit, on_event=event)
+        agent = Agent(llm, Tools(out, ask=ask), cost_limit=cost_limit, on_event=event, stop=stop)
         started = time.time()
         result = agent.run(system_prompt(out, sandbox.mode()), task_prompt(spec))
         result["seconds"] = round(time.time() - started)
