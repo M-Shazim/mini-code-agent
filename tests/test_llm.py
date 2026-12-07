@@ -114,3 +114,11 @@ def test_list_models_free_first_and_tools_only(monkeypatch):
     models = llm.list_models("openrouter")
     assert [m["id"] for m in models] == ["openrouter/free", "z/free:free", "paid/a"]
     assert [m["free"] for m in models] == [True, True, False]
+
+
+def test_daily_limit_is_not_retried(monkeypatch):
+    body = b'{"error":{"message":"Rate limit exceeded: free-models-per-day"}}'
+    sent = fake_server(monkeypatch, [429, 429], error_body=body)
+    with pytest.raises(llm.LLMError, match="waiting will not help"):
+        llm.LLM("k", "openrouter").chat([{"role": "user", "content": "hi"}])
+    assert len(sent) == 1

@@ -5,7 +5,7 @@ import argparse
 import os
 import sys
 
-from mini_agent.llm import LLM, PROVIDERS, load_env
+from mini_agent.llm import LLM, PROVIDERS, LLMError, load_env
 from mini_agent.runner import run_job
 
 KEY_VARS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY", "zen": "OPENCODE_API_KEY"}
@@ -45,7 +45,10 @@ def main():
         p.error(f"set {KEY_VARS[args.provider]} (in the environment or .env)")
     llm = LLM(key, args.provider, args.model, thinking=not args.no_thinking)
     ask = (lambda q: "run" if q.startswith("The agent wants to run") else ask_terminal(q)) if args.yes else ask_terminal
-    result = run_job(args.doc, args.view, args.out, llm, ask=ask)
+    try:
+        result = run_job(args.doc, args.view, args.out, llm, ask=ask)
+    except (LLMError, FileNotFoundError) as e:
+        sys.exit(f"error: {e}")  # the chat is saved, so it can be continued later
     print(f"\n{result['status']}: {result['turns']} turns, ${result['cost']:.4f}, {result['seconds']}s")
     print(result["answer"])
 

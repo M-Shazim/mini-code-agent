@@ -95,7 +95,7 @@ class LLM:
                 detail = e.read().decode("utf-8", errors="replace")[:500]
                 if e.code == 401:
                     raise LLMError("API key was rejected (401). Check the key.")
-                if e.code == 429 and ("UsageLimit" in detail or "quota" in detail.lower()):
+                if e.code == 429 and any(w in detail.lower() for w in ("usagelimit", "quota", "per-day", "per_day")):
                     raise LLMError(f"Usage limit reached, waiting will not help (429): {detail}")
                 if e.code == 403 and "FreeTier" in detail:
                     raise LLMError(f"This free model only works inside the opencode app (403): {detail}")
