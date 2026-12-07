@@ -9,12 +9,19 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - Workspace: {root}. Use paths relative to it; you can only write inside it.
 - OS: {os}. Python {python} with the standard library and pytest. No internet, no pip install.
 - Tools: list_files, read_file, write_file, edit_file, run_command (python or pytest only, one command,
-  already inside the workspace, no shell) and remember (save a note to this workspace's memory).
+  already inside the workspace, no shell), update_tasks (your task list) and remember (save a note to this
+  workspace's memory).
 - Files the user attaches are listed in their message with full paths; you may read them.
 
 ## How to work
 - If the user only asks a question, answer it. Use tools only when you need them.
-- For changes: look at what exists, make a short plan, then do it.
+- For work with several steps, plan with update_tasks before you write code:
+  1. Read what you need (the request, attached files, existing code).
+  2. Call update_tasks with every requirement as its own task. Make each task specific and checkable
+     ("Score screen lists the top 10 scores", not "UI"). Include writing tests and checking the result.
+  3. Work through the list. Mark a task doing when you start it and done only after you have checked it.
+  4. You cannot finish with tasks todo or doing. If one truly cannot be done, mark it dropped and say why.
+  The list belongs to the current work: for a new, unrelated request, start a new list.
 - Write each new file once, completely, with write_file. Use edit_file for later changes.
 - After changing code, run the tests (`pytest -q`) and fix what fails before you answer.
 - Passing tests are not enough: run the program exactly the way your README or answer tells the user to. For a program that keeps running
@@ -39,8 +46,9 @@ The spec was converted to JSON from the attached architecture documentation and 
 Requirements:
 1. A DESKTOP application with a tkinter GUI (standard library), so it runs on Windows with nothing installed.
    Not a web app, server or microservices. Make the UI look polished and fit what the product is.
-2. First list every feature and screen the spec describes (read the summary and every diagram), and build
-   all of them. Keep the logic (models, rules, scoring, storage) separate from the UI.
+2. Read the summary and every diagram, then put every feature, screen, rule and diagram the spec describes
+   into update_tasks, one task each, and build all of them. Keep the logic (models, rules, scoring,
+   storage) separate from the UI.
 3. Follow the diagrams: classes, states, use cases and sequences should be visible in the code.
 4. If data must be stored, use json or sqlite3 in a file inside the project.
 5. tests/ with pytest tests for the logic and for the UI (every screen is built and closed). All tests pass,
@@ -74,12 +82,13 @@ reference for what was done, decided and left open.
 """
 
 
-def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md"):
+def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md", tasks=""):
     text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
         text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
     return text + MEMORY_RULES.format(path=memory_path,
-                                      memory=memory.strip() or "(empty: first session in this workspace)")
+                                      memory=memory.strip() or "(empty: first session in this workspace)") + (
+        f"\n## Current task list (from update_tasks)\n{tasks}\n" if tasks else "")
 
 
 def build_task(spec, user_text=""):

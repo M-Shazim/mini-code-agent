@@ -159,6 +159,8 @@ class AgentTUI(App):
             self.note("\n".join(text.strip().splitlines()[-6:]), cls)
         elif kind == "error":
             self.note(f"✗ {text}", "error")
+        elif kind == "tasks":
+            self.note(text, "output")
         elif kind in ("spec", "check"):
             self.note(f"📐 {text}")
         elif kind == "turn":

@@ -175,3 +175,19 @@ def test_remember_appends_a_note(tmp_path):
     tools, out, _ = make(tmp_path)
     assert tools.run("remember", {"note": "models done,\n next: UI"}) == "saved to memory"
     assert "models done, next: UI" in (out / ".mini_agent" / "memory.md").read_text()
+
+
+def test_task_list_is_saved_and_checked(tmp_path):
+    tools, out, _ = make(tmp_path)
+    result = tools.run("update_tasks", {"tasks": [
+        {"title": "Menu screen", "status": "done"},
+        {"title": "Score screen", "status": "doing"},
+        {"title": "Online mode", "status": "dropped", "note": "desktop only"},
+    ]})
+    assert result.startswith("saved 3 tasks: 1 doing, 1 done, 1 dropped")
+    assert "[x] Menu screen" in result and "[-] Online mode  (desktop only)" in result
+    assert [t["title"] for t in tools.open_tasks()] == ["Score screen"]
+    # bad input is explained, not saved
+    assert "reason" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "dropped"}]})
+    assert "use one of" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "finished"}]})
+    assert len(tools.read_tasks()) == 3

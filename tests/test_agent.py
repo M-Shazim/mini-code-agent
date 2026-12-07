@@ -142,3 +142,25 @@ def test_commands_already_run_are_not_checked_again(tmp_path):
     ])
     agent.send("check")
     assert not [e for e in events if e[0] == "check"]  # ran it already; pip is not ours to run
+
+
+def test_cannot_finish_with_open_tasks(tmp_path):
+    agent, llm, events = make_agent(tmp_path, [
+        tool_reply(call("update_tasks", {"tasks": [{"title": "Write a.py", "status": "todo"}]})),
+        answer("All done!"),  # too early: the task is still open
+        tool_reply(call("write_file", {"path": "a.py", "content": "x = 1\n"}),
+                   call("update_tasks", {"tasks": [{"title": "Write a.py", "status": "done"}]})),
+        answer("Done: wrote a.py."),
+    ])
+    result = agent.send("make a.py")
+    assert result["answer"] == "Done: wrote a.py."
+    assert "still has open tasks" in llm.seen[2][-1]["content"]
+    assert ("tasks", "[ ] Write a.py") in events and ("tasks", "[x] Write a.py") in events
+
+
+def test_open_task_nudges_are_limited(tmp_path):
+    agent, llm, events = make_agent(tmp_path, [
+        tool_reply(call("update_tasks", {"tasks": [{"title": "Never done", "status": "todo"}]})),
+        answer("done"), answer("done"), answer("really done"),
+    ])
+    assert agent.send("x")["answer"] == "really done"  # sent back twice, then the answer is accepted

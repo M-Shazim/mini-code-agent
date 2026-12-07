@@ -5,11 +5,12 @@ The conversation is kept between messages, so the user can keep talking to the s
 import json
 import re
 
-from mini_agent.tools import TOOL_SPECS
+from mini_agent.tools import TOOL_SPECS, render_tasks
 
 COST_LIMIT = 1.00  # USD, hard limit for one session
 MAX_TURNS = 60     # model calls per user message
 CLAIM_CHECKS = 2   # times per message the app may send the agent back to fix a command it claimed works
+TASK_CHECKS = 2    # times per message the app may send the agent back because tasks are still open
 
 
 class Agent:
@@ -32,6 +33,7 @@ class Agent:
         messages.append({"role": "user", "content": text})
         ran = set()  # commands the agent really ran for this message
         checks_left = CLAIM_CHECKS
+        task_checks_left = TASK_CHECKS
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
                 return self._result("stopped", turn - 1, "stopped by user")
@@ -55,6 +57,12 @@ class Agent:
 
             calls = message.get("tool_calls") or []
             if not calls:  # no tool calls means the model thinks it is finished
+                open_tasks = self.tools.open_tasks() if task_checks_left else []
+                if open_tasks:
+                    task_checks_left -= 1
+                    self.on_event("check", f"{len(open_tasks)} task(s) still open, sent back to the agent")
+                    messages.append({"role": "user", "content": _open_tasks_message(open_tasks)})
+                    continue
                 failures = self._check_claims(message.get("content") or "", ran) if checks_left else []
                 if not failures:
                     return self._result("done", turn, message.get("content", ""))
@@ -80,10 +88,13 @@ class Agent:
         except ValueError as e:
             result = f"Error: could not read the tool arguments as JSON ({e})"
         else:
-            self.on_event("tool", f"{name} {_short(args)}")
+            if name != "update_tasks":  # the task list is shown as its own event
+                self.on_event("tool", f"{name} {_short(args)}")
             result = self.tools.run(name, args)
         if result.startswith("Error"):
             self.on_event("error", result[:300])
+        elif name == "update_tasks":
+            self.on_event("tasks", render_tasks(self.tools.read_tasks()))
         elif name == "run_command":
             self.on_event("output", result[-800:])  # the end has the test summary
         return result
@@ -138,6 +149,12 @@ def _commands_in(text, limit=4):
         if re.match(r"(python3?|py|pytest)(\s|$)", line) and line not in commands:
             commands.append(line)
     return commands[:limit]
+
+
+def _open_tasks_message(open_tasks):
+    return ("[automatic check by the app] Your task list still has open tasks:\n" + render_tasks(open_tasks) +
+            "\n\nFinish them and mark them done, or mark a task dropped with the reason if it really cannot be "
+            "done. Then answer again.")
 
 
 def _claims_message(failures):

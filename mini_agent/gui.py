@@ -706,6 +706,10 @@ class MainWindow(QMainWindow):
             self._add(label(text, "error"))
         elif kind in ("spec", "check"):
             self._add(label(text, "info"))
+        elif kind == "tasks":
+            self._add(label(text, "output"))
+            done = sum(line.startswith(("[x]", "[-]")) for line in text.splitlines())
+            self._set_working(f"tasks {done}/{len(text.splitlines())} done")
         elif kind == "turn":
             self.turns += 1
             self._set_cost(float(text.rsplit("total $", 1)[-1].rstrip(")")))

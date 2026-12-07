@@ -5,6 +5,7 @@ Rules:
 - reading outside the output folder needs the user's OK
 - commands run inside the output folder, only python/pytest, with a timeout
 """
+import json
 import os
 import re
 import shlex
@@ -22,11 +23,50 @@ MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
 COMMAND_TIMEOUT = 120    # seconds
 MEMORY_FILE = ".mini_agent/memory.md"  # the agent's notes about this workspace
+TASKS_FILE = ".mini_agent/tasks.json"  # the task list for the current piece of work
+TASK_STATES = {"todo": "[ ]", "doing": "[~]", "done": "[x]", "dropped": "[-]"}
+
+
+def render_tasks(tasks):
+    """[x] done task / [~] in progress / [ ] to do / [-] dropped (reason)"""
+    lines = []
+    for t in tasks:
+        note = f"  ({t['note']})" if t.get("note") else ""
+        lines.append(f"{TASK_STATES[t['status']]} {t['title']}{note}")
+    return "\n".join(lines)
 SHELL_TOKENS = {"|", "||", "&&", ";", ">", ">>", "<", "&"}
 SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
 TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "update_tasks",
+            "description": "Your task list for the current work. Send the WHOLE list every time; it replaces the "
+                           "old one. Start a multi-step request by listing every requirement as its own specific, "
+                           "checkable task, then mark tasks doing/done as you go. You cannot finish while a task is "
+                           "todo or doing: finish it, or mark it dropped with the reason in note.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": {"type": "string"},
+                                "status": {"type": "string", "enum": list(TASK_STATES)},
+                                "note": {"type": "string", "description": "optional; required when dropped"},
+                            },
+                            "required": ["title", "status"],
+                        },
+                    },
+                },
+                "required": ["tasks"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -210,6 +250,35 @@ class Tools:
         p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
         return f"edited {path}"
 
+    def update_tasks(self, tasks):
+        if not isinstance(tasks, list):
+            raise ToolError("tasks must be a list of {title, status, note}")
+        clean = []
+        for i, t in enumerate(tasks, 1):
+            if not isinstance(t, dict) or not str(t.get("title", "")).strip():
+                raise ToolError(f"task {i} needs a title")
+            if t.get("status") not in TASK_STATES:
+                raise ToolError(f"task {i} has status {t.get('status')!r}; use one of {', '.join(TASK_STATES)}")
+            if t["status"] == "dropped" and not str(t.get("note", "")).strip():
+                raise ToolError(f"task {i} is dropped: give the reason in note")
+            clean.append({"title": " ".join(str(t["title"]).split()), "status": t["status"],
+                          "note": " ".join(str(t.get("note", "")).split())})
+        path = self.root / TASKS_FILE
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(clean, ensure_ascii=False, indent=1), encoding="utf-8")
+        counts = {s: sum(t["status"] == s for t in clean) for s in TASK_STATES}
+        return (f"saved {len(clean)} tasks: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n)
+                + "\n" + render_tasks(clean))
+
+    def read_tasks(self):
+        try:
+            return json.loads((self.root / TASKS_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+
+    def open_tasks(self):
+        return [t for t in self.read_tasks() if t.get("status") in ("todo", "doing")]
+
     def remember(self, note):
         note = " ".join(note.split())
         if not note:
@@ -307,6 +376,7 @@ class Tools:
             "edit_file": self.edit_file,
             "run_command": self.run_command,
             "remember": self.remember,
+            "update_tasks": self.update_tasks,
         }.get(name)
         if func is None:
             return f"Error: unknown tool {name}"
