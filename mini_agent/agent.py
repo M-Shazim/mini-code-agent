@@ -1,14 +1,18 @@
-"""The agent loop: ask the model, run the tools it picks, repeat until it stops calling tools."""
+"""The agent loop: ask the model, run the tools it picks, repeat until it stops calling tools.
+
+The conversation is kept between messages, so the user can keep talking to the same agent.
+"""
 import json
 
 from mini_agent.tools import TOOL_SPECS
 
-COST_LIMIT = 1.00  # USD, hard limit for one run
-MAX_TURNS = 60
+COST_LIMIT = 1.00  # USD, hard limit for one session
+MAX_TURNS = 60     # model calls per user message
 
 
 class Agent:
-    def __init__(self, llm, tools, cost_limit=COST_LIMIT, max_turns=MAX_TURNS, on_event=None, stop=None):
+    def __init__(self, llm, tools, system_prompt="", cost_limit=COST_LIMIT, max_turns=MAX_TURNS,
+                 on_event=None, stop=None):
         self.llm = llm
         self.tools = tools
         self.cost_limit = cost_limit
@@ -16,11 +20,14 @@ class Agent:
         self.on_event = on_event or (lambda kind, text: print(f"[{kind}] {text}"))
         self.cost = 0.0
         self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
-        self.stop = stop  # threading.Event, set by the GUI's Stop button
+        self.stop = stop  # threading.Event, set by the Stop button
+        self.messages = [{"role": "system", "content": system_prompt}]
 
-    def run(self, system_prompt, task):
-        """Returns a dict: status ('done', 'budget', 'max_turns', 'stopped'), turns, cost, answer."""
-        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
+    def send(self, text):
+        """Add a user message and work until the model stops calling tools.
+        Returns a dict: status ('done', 'budget', 'max_turns', 'stopped'), turns, cost, answer."""
+        messages = self.messages
+        messages.append({"role": "user", "content": text})
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
                 return self._result("stopped", turn - 1, "stopped by user")
@@ -35,6 +42,10 @@ class Agent:
             messages.append(message)
             self.on_event("turn", f"{turn}: in {usage.get('prompt_tokens', '?')} / out "
                                   f"{usage.get('completion_tokens', '?')} tokens, ${cost:.4f} (total ${self.cost:.4f})")
+            # DeepSeek returns its thinking as reasoning_content (OpenRouter: reasoning)
+            thinking = message.get("reasoning_content") or message.get("reasoning")
+            if thinking:
+                self.on_event("thinking", thinking)
             if message.get("content"):
                 self.on_event("assistant", message["content"])
 

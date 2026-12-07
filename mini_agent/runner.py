@@ -1,56 +1,149 @@
-"""One full job: docs -> spec.json -> agent -> project in the output folder. Used by the CLI and the GUI."""
+"""A chat session in one workspace folder. Used by the GUI, the TUI and the command line.
+
+Chats are saved as JSON in ~/.mini_agent/chats so they can be reopened from the sidebar.
+"""
 import json
+import os
+import threading
 import time
 from pathlib import Path
 
 from mini_agent import sandbox
 from mini_agent.agent import Agent
 from mini_agent.docs_to_json import build_spec
-from mini_agent.prompts import system_prompt, task_prompt
+from mini_agent.prompts import build_task, system_prompt
 from mini_agent.tools import Tools
 
 MODELS = ["deepseek-v4-pro", "deepseek-flash"]
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
+LOG_DIR = ".mini_agent"  # session logs inside the workspace
 
 
-def check_inputs(key, doc, view, out):
-    """Returns a list of problems; empty means ready to run."""
-    problems = []
-    if not key.strip():
-        problems.append("Enter your DeepSeek API key.")
-    for label, path in (("architecture documentation", doc), ("architecture view", view)):
-        if not path or not Path(path).is_file():
-            problems.append(f"Choose the {label} file.")
-    if not out:
-        problems.append("Choose an output folder.")
-    return problems
+def chats_dir():
+    base = Path(os.environ.get("MINI_AGENT_HOME") or Path.home() / ".mini_agent")
+    d = base / "chats"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def list_chats():
+    """Saved chats, newest first: dicts with id, title, workspace, updated."""
+    chats = []
+    for f in chats_dir().glob("*.json"):
+        try:
+            data = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue  # skip a broken file instead of breaking the sidebar
+        chats.append({k: data.get(k) for k in ("id", "title", "workspace", "updated", "model")})
+    return sorted(chats, key=lambda c: c["updated"] or 0, reverse=True)
+
+
+def delete_chat(chat_id):
+    (chats_dir() / f"{chat_id}.json").unlink(missing_ok=True)
+
+
+def find_doc_pair(paths):
+    """If the attachments are an architecture doc + a views file (with @startuml), return (doc, view)."""
+    md = [Path(p) for p in paths if str(p).lower().endswith(".md") and Path(p).is_file()]
+    if len(md) != 2:
+        return None
+    has_uml = [("@startuml" in p.read_text(encoding="utf-8", errors="replace")) for p in md]
+    if has_uml.count(True) != 1:
+        return None
+    view = md[has_uml.index(True)]
+    doc = md[has_uml.index(False)]
+    return str(doc), str(view)
+
+
+class Session:
+    def __init__(self, workspace, llm, ask=None, on_event=None, cost_limit=1.00, chat_id=None):
+        self.workspace = Path(workspace).resolve()
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.llm = llm
+        self.on_event = on_event
+        self.chat_id = chat_id or time.strftime("%Y%m%d-%H%M%S-") + os.urandom(2).hex()
+        self.title = ""
+        self.events = []  # (kind, text) shown in the chat, saved so the chat can be reopened
+        self.tools = Tools(self.workspace, ask=ask)
+        self.agent = Agent(llm, self.tools, system_prompt(self.workspace, sandbox.mode()),
+                           cost_limit=cost_limit, on_event=self._event)
+        log_dir = self.workspace / LOG_DIR
+        log_dir.mkdir(exist_ok=True)
+        self.log_path = log_dir / f"session-{self.chat_id}.log"
+        self._event("start", f"model {llm.model} via {llm.provider}, sandbox: {sandbox.mode()}, "
+                             f"workspace {self.workspace}")
+
+    @classmethod
+    def load(cls, chat_id, llm, ask=None, on_event=None):
+        """Reopen a saved chat. The model sees the whole earlier conversation again."""
+        data = json.loads((chats_dir() / f"{chat_id}.json").read_text(encoding="utf-8"))
+        session = cls(data["workspace"], llm, ask=ask, chat_id=chat_id)
+        session.title = data["title"]
+        session.events = [tuple(e) for e in data["events"]]
+        session.agent.messages = data["messages"]
+        session.agent.cost = data["cost"]
+        session.on_event = on_event
+        return session
+
+    def save(self):
+        data = {"id": self.chat_id, "title": self.title, "workspace": str(self.workspace),
+                "model": self.llm.model, "updated": time.time(), "cost": self.agent.cost,
+                "messages": self.agent.messages, "events": self.events}
+        path = chats_dir() / f"{self.chat_id}.json"
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)  # write then rename, so a crash never leaves half a file
+
+    @property
+    def cost(self):
+        return self.agent.cost
+
+    def send(self, text, attachments=(), stop=None):
+        """One user message (with optional attached files). Returns the agent's result dict."""
+        self.agent.stop = stop or threading.Event()
+        attachments = [str(Path(a).resolve()) for a in attachments]
+        for path in attachments:
+            self.tools.allowed_outside.add(Path(path))  # the user handed these over, no need to ask
+
+        pair = find_doc_pair(attachments)
+        if pair:
+            # architecture docs: preprocess to JSON first (no model needed), keep a copy in the project
+            spec = build_spec(*pair)
+            (self.workspace / "docs").mkdir(exist_ok=True)
+            (self.workspace / "docs" / "spec.json").write_text(
+                json.dumps(spec, indent=1, ensure_ascii=False), encoding="utf-8")
+            self._event("spec", f"converted {Path(pair[0]).name} + {Path(pair[1]).name} -> docs/spec.json "
+                                f"({len(spec['architecture'])} sections, {len(spec['diagrams'])} diagrams)")
+            message = build_task(spec, text)
+        else:
+            message = text
+            if attachments:
+                message += "\n\nAttached files:\n" + "\n".join(attachments)
+
+        if not self.title:
+            self.title = (text.strip() or "Build from architecture docs").splitlines()[0][:60]
+        self._event("user", json.dumps({"text": text, "files": attachments}))
+        started = time.time()
+        try:
+            result = self.agent.send(message)
+        finally:
+            self.save()  # keep the chat even if the model call failed
+        result["seconds"] = round(time.time() - started)
+        self._event("done", json.dumps({k: result[k] for k in ("status", "turns", "seconds")}
+                                       | {"cost": self.agent.cost}))
+        self.save()
+        return result
+
+    def _event(self, kind, text):
+        with open(self.log_path, "a", encoding="utf-8") as log:
+            log.write(f"{time.strftime('%H:%M:%S')} [{kind}] {text}\n")
+        if kind != "start":
+            self.events.append((kind, text))
+        if self.on_event:
+            self.on_event(kind, text)
 
 
 def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00, stop=None):
-    out = Path(out_dir).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-    log_path = out / "agent_log.txt"
-    log = open(log_path, "w", encoding="utf-8")
-
-    def event(kind, text):
-        log.write(f"{time.strftime('%H:%M:%S')} [{kind}] {text}\n")
-        log.flush()
-        if on_event:
-            on_event(kind, text)
-
-    try:
-        spec = build_spec(doc_path, view_path)
-        # keep the preprocessed input next to the project, as a record of what the agent saw
-        (out / "docs").mkdir(exist_ok=True)
-        (out / "docs" / "spec.json").write_text(json.dumps(spec, indent=1, ensure_ascii=False), encoding="utf-8")
-        event("start", f"model {llm.model} via {llm.provider}, sandbox: {sandbox.mode()}, "
-                       f"{len(spec['architecture'])} sections, {len(spec['diagrams'])} diagrams")
-
-        agent = Agent(llm, Tools(out, ask=ask), cost_limit=cost_limit, on_event=event, stop=stop)
-        started = time.time()
-        result = agent.run(system_prompt(out, sandbox.mode()), task_prompt(spec))
-        result["seconds"] = round(time.time() - started)
-        event("summary", json.dumps(result | {"answer": result["answer"][:200]}))
-        return result
-    finally:
-        log.close()
+    """The professor's task in one call: build the project from the two architecture files."""
+    session = Session(out_dir, llm, ask=ask, on_event=on_event, cost_limit=cost_limit)
+    return session.send("", attachments=[doc_path, view_path], stop=stop)

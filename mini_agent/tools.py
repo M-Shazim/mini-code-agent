@@ -19,7 +19,7 @@ SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
 COMMAND_TIMEOUT = 120    # seconds
-SKIP_DIRS = {".git", ".tmp", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
+SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
 TOOL_SPECS = [

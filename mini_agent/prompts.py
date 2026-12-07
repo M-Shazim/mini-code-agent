@@ -1,60 +1,68 @@
-"""Instructions for the model: the system prompt and the task built from the spec."""
+"""Instructions for the model: the system prompt and the architecture-to-project task."""
 import json
 import platform
 
-SYSTEM_PROMPT = """You are a coding agent. You build a complete, working Python project from an architecture spec.
+SYSTEM_PROMPT = """You are a coding agent working with the user in a workspace folder. You can build projects,
+fix bugs, write tests and explain code. Talk like a helpful senior developer: short and clear.
 
 ## Environment
-- Working folder: {root}. Use relative paths; you can only write inside this folder.
+- Workspace: {root}. Use paths relative to it; you can only write inside it.
 - OS: {os}. Python {python} with the standard library and pytest. No internet, no pip install.
-- Tools: list_files, read_file, write_file, edit_file, run_command (python or pytest only, one command, no pipes).
+- Tools: list_files, read_file, write_file, edit_file, run_command (python or pytest only, one command).
+- Files the user attaches are listed in their message with full paths; you may read them.
 
 ## How to work
-1. Read the spec and plan the files you need (keep it small and clear).
-2. Write each file once, completely, with write_file. Use edit_file for later fixes.
-3. Write tests, then run `pytest -q`. Read the errors, fix the code, run again until all tests pass.
-4. When everything passes, reply with a short summary and no tool calls. That ends the job.
-
-## Rules
-- The product must be a DESKTOP application with a GUI built with tkinter (standard library), so it runs on
-  Windows without installing anything. Do not build a web app, server or microservices.
-- Keep the logic (models, rules, scoring, storage) separate from the tkinter UI so it can be tested.
-- Tests must never open a window: no tkinter in tests, test the logic only.
-- Never start the GUI yourself (there is no screen); to check it, import the modules instead.
-- If you store data, use json or sqlite3 from the standard library, in a file inside the project.
-- Code comments: short and only where useful.
-- You have a limited budget: do not re-read files you just wrote, do not list files again and again,
-  and do not rewrite whole files to change a few lines.
+- If the user only asks a question, answer it. Use tools only when you need them.
+- For changes: look at what exists, make a short plan, then do it.
+- Write each new file once, completely, with write_file. Use edit_file for later changes.
+- After changing code, run the tests (`pytest -q`) and fix what fails before you answer.
+- Never start a GUI yourself (there is no screen); to check it, import the modules instead.
+- Your budget is limited: do not re-read files you just wrote or list files again and again.
+- Only claim what you have checked. If something is missing or failed, say so.
+- When you are done, reply with a short summary and no tool calls.
 """
 
-TASK = """Build the system described by this architecture spec. It was converted to JSON from the two input files
-(architecture documentation + architecture views with PlantUML diagrams).
+BUILD_TASK = """Build the system described by this architecture spec as a complete Python project in the workspace.
+The spec was converted to JSON from the attached architecture documentation and architecture views
+(PlantUML diagrams).
 
 <spec>
 {spec}
 </spec>
 
-Deliverables in the working folder:
-1. The source code as a Python package, with an entry point so `python -m <package>` starts the desktop app.
-   Follow the diagrams: the classes, states, use cases and sequences should be visible in the code.
-2. tests/ with pytest tests for the logic. All tests must pass.
-3. requirements.txt (list only what is needed beyond the standard library, e.g. pytest for the tests).
-4. README.md: what the app does, how to run it and the tests, the project layout, how the code maps to the
-   diagrams and requirements, and a "Design decisions" section.
+Requirements:
+1. A DESKTOP application with a tkinter GUI (standard library), so it runs on Windows with nothing installed.
+   Not a web app, server or microservices. Make the UI look polished and fit the product's theme
+   (use a tkinter Canvas for visuals and simple animation where it helps).
+2. First list every feature and screen the spec describes (read the summary and every diagram), and build
+   all of them. Keep the logic (models, rules, scoring, storage) separate from the UI.
+3. Follow the diagrams: classes, states, use cases and sequences should be visible in the code.
+4. If data must be stored, use json or sqlite3 in a file inside the project.
+5. tests/ with pytest tests for the logic (never open a window in tests). All tests must pass.
+6. requirements.txt (only what is needed beyond the standard library, e.g. pytest).
+7. README.md with: what it does, how to run it and the tests, the project layout, a traceability table
+   (each requirement ID and diagram -> the real file and class/function that implements it), and a
+   "Design decisions" section.
 
-The spec is a generic architecture template and may contradict itself or the desktop requirement (for example
-web, cloud or microservice parts), or refer to files that are not defined. Do not copy those blindly: adapt
-them to a single desktop app, and list every contradiction or gap you found and what you decided in the
-README's "Design decisions" section.
+The spec is a generic architecture template: it may contradict itself or the desktop requirement, refer to
+files that are not defined, or contain numbers that do not add up. Check it carefully. Adapt what does not fit
+a single desktop app, and list every contradiction or gap you found, with your decision, under
+"Design decisions".
+
+Before you finish: re-read the spec, check each feature and each README claim against the code, and fix
+anything missing.
 """
 
 
 def system_prompt(root, sandbox_mode):
     text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
-        text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the working folder.\n"
+        text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
     return text
 
 
-def task_prompt(spec):
-    return TASK.format(spec=json.dumps(spec, ensure_ascii=False, separators=(",", ":")))
+def build_task(spec, user_text=""):
+    task = BUILD_TASK.format(spec=json.dumps(spec, ensure_ascii=False, separators=(",", ":")))
+    if user_text.strip():
+        task += f"\nThe user also said:\n{user_text.strip()}\n"
+    return task

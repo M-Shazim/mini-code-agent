@@ -35,7 +35,7 @@ def make_agent(tmp_path, replies, **kw):
     llm = FakeLLM(replies, **kw)
     events = []
     tools = Tools(tmp_path / "out", ask=lambda q: "run")
-    agent = Agent(llm, tools, on_event=lambda kind, text: events.append((kind, text)))
+    agent = Agent(llm, tools, "system", on_event=lambda kind, text: events.append((kind, text)))
     return agent, llm, events
 
 
@@ -45,7 +45,7 @@ def test_full_small_job(tmp_path):
         tool_reply(call("run_command", {"command": "python hello.py"})),
         answer("Done: hello.py prints hello."),
     ])
-    result = agent.run("system", "make hello.py")
+    result = agent.send("make hello.py")
     assert result["status"] == "done" and result["turns"] == 3
     assert result["cost"] == 0.03
     assert (tmp_path / "out" / "hello.py").exists()
@@ -62,7 +62,7 @@ def test_several_tool_calls_in_one_turn(tmp_path):
                    call("write_file", {"path": "b.txt", "content": "b"}, id="y")),
         answer("ok"),
     ])
-    agent.run("system", "task")
+    agent.send("task")
     ids = [m["tool_call_id"] for m in llm.seen[-1] if m["role"] == "tool"]
     assert ids == ["x", "y"]
 
@@ -73,7 +73,7 @@ def test_tool_errors_go_back_to_the_model(tmp_path):
         tool_reply(call("write_file", "{not json")),
         answer("gave up"),
     ])
-    agent.run("system", "task")
+    agent.send("task")
     tool_msgs = [m["content"] for m in llm.seen[-1] if m["role"] == "tool"]
     assert tool_msgs[0].startswith("Error: file not found")
     assert tool_msgs[1].startswith("Error: could not read the tool arguments")
@@ -83,7 +83,7 @@ def test_tool_errors_go_back_to_the_model(tmp_path):
 def test_budget_stops_before_passing_the_limit(tmp_path):
     loop = [tool_reply(call("list_files", {})) for _ in range(20)]
     agent, llm, _ = make_agent(tmp_path, loop, cost=0.30)
-    result = agent.run("system", "task")
+    result = agent.send("task")
     # 3 calls = $0.90; a 4th could reach $1.20, so it stops
     assert result["status"] == "budget" and result["turns"] == 3
     assert result["cost"] <= 1.00
@@ -93,12 +93,28 @@ def test_max_turns(tmp_path):
     loop = [tool_reply(call("list_files", {})) for _ in range(5)]
     agent, _, _ = make_agent(tmp_path, loop)
     agent.max_turns = 3
-    assert agent.run("system", "task")["status"] == "max_turns"
+    assert agent.send("task")["status"] == "max_turns"
 
 
 def test_stop_button(tmp_path):
     agent, llm, _ = make_agent(tmp_path, [answer("never used")])
     agent.stop = threading.Event()
     agent.stop.set()
-    assert agent.run("system", "task")["status"] == "stopped"
+    assert agent.send("task")["status"] == "stopped"
     assert llm.seen == []
+
+
+def test_conversation_continues(tmp_path):
+    agent, llm, _ = make_agent(tmp_path, [answer("Hi! What should we build?"), answer("Sure, a calculator.")])
+    agent.send("hello")
+    result = agent.send("build a calculator")
+    assert result["answer"] == "Sure, a calculator."
+    roles = [m["role"] for m in llm.seen[-1]]
+    assert roles == ["system", "user", "assistant", "user"]  # the first exchange is remembered
+    assert agent.cost == 0.02  # the budget is for the whole session
+
+
+def test_thinking_is_shown(tmp_path):
+    agent, _, events = make_agent(tmp_path, [{"role": "assistant", "reasoning_content": "let me plan", "content": "ok"}])
+    agent.send("task")
+    assert ("thinking", "let me plan") in events
