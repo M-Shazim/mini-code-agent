@@ -20,6 +20,7 @@ MODELS = {
     "deepseek": ["deepseek-v4-pro", "deepseek-flash"],
     "openrouter": ["openrouter/free", "nvidia/nemotron-3-ultra-550b-a55b:free", "deepseek/deepseek-v4-pro"],
     "zen": ["deepseek-v4.1-flash-free"],
+    "freemodel": ["deepseek-v4.1-flash-1017"],
 }
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
 LOG_DIR = ".mini_agent"  # session logs inside the workspace

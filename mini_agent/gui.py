@@ -287,7 +287,8 @@ class SettingsDialog(Dialog):
         self.body.addWidget(QLabel("Provider", objectName="muted"))
         self.provider = QComboBox()
         names = {"deepseek": "DeepSeek (official API)", "openrouter": "OpenRouter (free models for testing)",
-                 "zen": "OpenCode Zen (testing)"}
+                 "zen": "OpenCode Zen (testing)",
+                 "freemodel": "FreeModel: DeepSeek V4.1 Flash (testing)"}
         for p in PROVIDERS:
             self.provider.addItem(names.get(p, p), p)
         self.provider.setCurrentIndex(list(PROVIDERS).index(settings["provider"]))

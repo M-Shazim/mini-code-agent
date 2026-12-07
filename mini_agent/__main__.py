@@ -8,7 +8,8 @@ import sys
 from mini_agent.llm import LLM, PROVIDERS, LLMError, load_env
 from mini_agent.runner import run_job
 
-KEY_VARS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY", "zen": "OPENCODE_API_KEY"}
+KEY_VARS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY", "zen": "OPENCODE_API_KEY",
+            "freemodel": "FREEMODEL_API_KEY"}
 
 
 def ask_terminal(question):

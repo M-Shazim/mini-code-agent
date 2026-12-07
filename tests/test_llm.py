@@ -122,3 +122,10 @@ def test_daily_limit_is_not_retried(monkeypatch):
     with pytest.raises(llm.LLMError, match="waiting will not help"):
         llm.LLM("k", "openrouter").chat([{"role": "user", "content": "hi"}])
     assert len(sent) == 1
+
+
+def test_price_table_cost(monkeypatch):
+    fake_server(monkeypatch, [reply({"role": "assistant", "content": "hi"},
+                                    {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000})])
+    _, _, cost = llm.LLM("k", "freemodel").chat([{"role": "user", "content": "hi"}])
+    assert cost == pytest.approx(0.5 + 1.5)

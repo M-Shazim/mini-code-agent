@@ -14,6 +14,9 @@ PROVIDERS = {
     "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions", "model": "deepseek/deepseek-v4-pro"},
     # free DeepSeek Flash through OpenCode Zen, only for development testing
     "zen": {"url": "https://opencode.ai/zen/v1/chat/completions", "model": "deepseek-v4.1-flash-free"},
+    # DeepSeek V4.1 Flash through freemodel.in, for cheap testing; prices from its /v1/models (USD per 1M)
+    "freemodel": {"url": "https://freemodel.in/v1/chat/completions", "model": "deepseek-v4.1-flash-1017",
+                  "price": {"input": 0.5, "output": 1.5}},
 }
 
 # deepseek-v4-pro peak prices, USD per 1M tokens (api-docs.deepseek.com, checked 7 Dec 2026).
@@ -76,6 +79,10 @@ class LLM:
             cost = usage["cost"]
         elif self.provider == "zen" and self.model.endswith("-free"):
             cost = 0.0
+        elif "price" in PROVIDERS[self.provider]:
+            price = PROVIDERS[self.provider]["price"]
+            cost = (usage.get("prompt_tokens", 0) * price["input"]
+                    + usage.get("completion_tokens", 0) * price["output"]) / 1_000_000
         else:
             cost = deepseek_cost(usage)
         # keep the whole message: DeepSeek needs reasoning_content sent back when tools are used
@@ -117,7 +124,8 @@ def list_models(provider, api_key=""):
     """Models the provider offers that can call tools: list of {"id", "free"}, free ones first."""
     if provider == "zen":
         return [{"id": PROVIDERS["zen"]["model"], "free": True}]
-    url = {"openrouter": "https://openrouter.ai/api/v1/models", "deepseek": "https://api.deepseek.com/models"}[provider]
+    url = {"openrouter": "https://openrouter.ai/api/v1/models", "deepseek": "https://api.deepseek.com/models",
+           "freemodel": "https://freemodel.in/v1/models"}[provider]
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": "mini-code-agent/0.1"})
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
@@ -126,6 +134,8 @@ def list_models(provider, api_key=""):
         raise LLMError(f"could not load the model list: {e}")
     if provider == "deepseek":
         return [{"id": m["id"], "free": False} for m in data]
+    if provider == "freemodel":
+        return [{"id": m["id"], "free": False} for m in data if "tools" in m.get("capabilities", [])]
     models = [{"id": m["id"], "free": all(v in ("0", 0) for v in m.get("pricing", {}).values())}
               for m in data if "tools" in m.get("supported_parameters", []) and m["id"] != FREE_AUTO]
     models.sort(key=lambda m: (not m["free"], m["id"]))
