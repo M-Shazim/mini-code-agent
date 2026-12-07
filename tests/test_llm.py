@@ -102,3 +102,15 @@ def test_usage_limit_is_not_retried(monkeypatch):
     with pytest.raises(LLMError, match="limit"):
         LLM("k", "zen").chat([])
     assert len(sent) == 1
+
+
+def test_list_models_free_first_and_tools_only(monkeypatch):
+    data = {"data": [
+        {"id": "paid/a", "pricing": {"prompt": "0.1", "completion": "0.2"}, "supported_parameters": ["tools"]},
+        {"id": "no/tools:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": []},
+        {"id": "z/free:free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]},
+    ]}
+    monkeypatch.setattr(llm.urllib.request, "urlopen", lambda req, timeout: FakeResponse(json.dumps(data).encode()))
+    models = llm.list_models("openrouter")
+    assert [m["id"] for m in models] == ["openrouter/free", "z/free:free", "paid/a"]
+    assert [m["free"] for m in models] == [True, True, False]

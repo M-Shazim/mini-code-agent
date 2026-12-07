@@ -17,7 +17,7 @@ from mini_agent.tools import Tools
 # suggested models per provider; the first is the default. Any other model name can be typed in.
 MODELS = {
     "deepseek": ["deepseek-v4-pro", "deepseek-flash"],
-    "openrouter": ["nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free", "deepseek/deepseek-v4-pro"],
+    "openrouter": ["openrouter/free", "nvidia/nemotron-3-ultra-550b-a55b:free", "deepseek/deepseek-v4-pro"],
     "zen": ["deepseek-v4.1-flash-free"],
 }
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"

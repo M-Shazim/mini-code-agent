@@ -110,6 +110,28 @@ class LLM:
             time.sleep(2 ** (attempt + 1))  # 2, 4, 8 seconds
 
 
+FREE_AUTO = "openrouter/free"  # OpenRouter picks any free model that is available right now
+
+
+def list_models(provider, api_key=""):
+    """Models the provider offers that can call tools: list of {"id", "free"}, free ones first."""
+    if provider == "zen":
+        return [{"id": PROVIDERS["zen"]["model"], "free": True}]
+    url = {"openrouter": "https://openrouter.ai/api/v1/models", "deepseek": "https://api.deepseek.com/models"}[provider]
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key}", "User-Agent": "mini-code-agent/0.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))["data"]
+    except (urllib.error.URLError, TimeoutError, ValueError, KeyError) as e:
+        raise LLMError(f"could not load the model list: {e}")
+    if provider == "deepseek":
+        return [{"id": m["id"], "free": False} for m in data]
+    models = [{"id": m["id"], "free": all(v in ("0", 0) for v in m.get("pricing", {}).values())}
+              for m in data if "tools" in m.get("supported_parameters", []) and m["id"] != FREE_AUTO]
+    models.sort(key=lambda m: (not m["free"], m["id"]))
+    return [{"id": FREE_AUTO, "free": True}] + models
+
+
 def load_env(path=".env"):
     """Read KEY=value lines into os.environ (dev helper; the app takes the key from the GUI)."""
     if os.path.exists(path):

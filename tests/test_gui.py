@@ -30,6 +30,7 @@ def test_send_reply_and_reopen(tmp_path, monkeypatch):
     monkeypatch.setattr(gui, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
     llm = fake([answer("Hello! What should we build?"), answer("Still here.")])
     monkeypatch.setattr(gui.MainWindow, "_llm", lambda self: llm)
+    monkeypatch.setattr(gui, "list_models", lambda *a: [])  # no network in tests
 
     win = gui.MainWindow()
     win.settings["key"] = "test"
@@ -39,7 +40,7 @@ def test_send_reply_and_reopen(tmp_path, monkeypatch):
     wait_until(app, lambda: not win.busy)
 
     assert "Hello! What should we build?" in texts(win)
-    assert win.chat_list.count() == 1 and win.chat_list.item(0).text().startswith("hi there")
+    assert win.chat_list.count() == 1 and win.chat_list.item(0).data(gui.Qt.UserRole + 1) == "hi there"
 
     chat_id = win.chat_list.item(0).data(gui.Qt.UserRole)
     win.new_chat()
@@ -52,3 +53,19 @@ def test_send_reply_and_reopen(tmp_path, monkeypatch):
     win.send_or_stop()
     wait_until(app, lambda: not win.busy)
     assert "Still here." in texts(win)
+
+
+def test_model_list_and_bubble_width(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(gui, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    win = gui.MainWindow()
+    win.settings["provider"] = "openrouter"
+    win.set_models("openrouter", [{"id": gui.FREE_AUTO, "free": True}, {"id": "a/b:free", "free": True},
+                                  {"id": "paid/x", "free": False}], current=gui.FREE_AUTO)
+    assert win.model.currentText() == "Any free model (auto)" and win.model_id() == gui.FREE_AUTO
+    win.model.setEditText("my/exact-model")  # a typed name is used as it is
+    assert win.model_id() == "my/exact-model"
+
+    win.add_user("hi", [])
+    bubble = win.chat.findChildren(gui.QFrame, "user")[-1]
+    assert bubble.maximumWidth() < 120  # a short message gets a small bubble
