@@ -8,10 +8,10 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QObject, QSettings, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QByteArray, QEvent, QEventLoop, QObject, QSettings, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QIcon, QKeyEvent, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QPlainTextEdit, QProgressBar,
                                QProxyStyle, QPushButton, QScrollArea, QStyle, QToolButton, QVBoxLayout, QWidget)
 
@@ -30,7 +30,9 @@ GOOD, WARN, BAD = "#7fa58c", "#c4a46a", "#c97b7b"
 
 STYLE = f"""
 * {{ color: {TEXT}; font-size: 10pt; }}
-QMainWindow, #main, QDialog {{ background: {BG}; }}
+QMainWindow, #main {{ background: {BG}; }}
+#backdrop {{ background: rgba(0, 0, 0, 150); }}
+#sheet {{ background: {SURFACE}; border: 1px solid {LINE}; border-radius: 14px; }}
 QToolTip {{ background: {RAISED}; color: {TEXT}; border: 1px solid {LINE}; padding: 4px 6px; }}
 #sidebar {{ background: {SIDE}; border-right: 1px solid {LINE}; }}
 #brand {{ font-size: 11pt; font-weight: 600; padding-left: 2px; }}
@@ -187,23 +189,42 @@ class Composer(QPlainTextEdit):
 
 # ---------------- dialogs ----------------
 
-class Dialog(QDialog):
-    """Plain dialog: title, text, and our own buttons on the right."""
+class Dialog(QFrame):
+    """A card drawn inside the main window, centred over a dimmed background.
+
+    Separate dialog windows are placed by the desktop (on some Linux desktops in a corner);
+    drawing it ourselves keeps it centred everywhere. exec() waits like QDialog.exec().
+    """
 
     def __init__(self, parent, title, text="", width=440):
-        super().__init__(parent)
-        self.setWindowTitle(title)
-        self.setMinimumWidth(width)
-        self.body = QVBoxLayout(self)
+        self.host = parent.window()
+        super().__init__(self.host, objectName="backdrop")
+        self.setAttribute(Qt.WA_StyledBackground)
+        self.setFocusPolicy(Qt.StrongFocus)
+        outer = QVBoxLayout(self)
+        self.card = QFrame(objectName="sheet")
+        self.card.setFixedWidth(width)
+        outer.addWidget(self.card, 0, Qt.AlignCenter)  # alignment keeps the card at its natural height
+        self.body = QVBoxLayout(self.card)
         self.body.setContentsMargins(22, 20, 22, 18)
         self.body.setSpacing(10)
         self.body.addWidget(QLabel(title, objectName="dialogTitle"))
         if text:
             self.body.addWidget(label(text, "muted"))
         self.choice = None
+        self.result = False
+        self.default = None
+        self.loop = QEventLoop()
+        self.host.installEventFilter(self)  # follow the window when it is resized
+        self.hide()
+
+    def eventFilter(self, obj, event):
+        if obj is self.host and event.type() == QEvent.Resize:
+            self.setGeometry(self.host.rect())
+        return False
 
     def add_buttons(self, *buttons):
-        """buttons: (text, value, style); the last one is the default."""
+        """buttons: (text, value, style); the last one is the default (Enter)."""
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addStretch()
@@ -211,9 +232,41 @@ class Dialog(QDialog):
             b = button(text, style)
             b.clicked.connect(lambda _=False, v=value: self.finish(v))
             row.addWidget(b)
-        b.setDefault(True)
+        self.default = b
         self.body.addSpacing(6)
         self.body.addLayout(row)
+
+    def exec(self):
+        self.setGeometry(self.host.rect())
+        self.show()
+        self.raise_()
+        self.setFocus()
+        self.loop.exec()
+        self.host.removeEventFilter(self)
+        self.deleteLater()
+        return self.result
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            self.reject()
+        elif e.key() in (Qt.Key_Return, Qt.Key_Enter) and self.default:
+            self.default.click()
+        else:
+            super().keyPressEvent(e)
+
+    def mousePressEvent(self, e):
+        if not self.card.geometry().contains(e.position().toPoint()):
+            self.reject()  # a click outside the card cancels
+
+    def accept(self):
+        self.result = True
+        self.hide()
+        self.loop.quit()
+
+    def reject(self):
+        self.result = False
+        self.hide()
+        self.loop.quit()
 
     def finish(self, value):
         self.choice = value

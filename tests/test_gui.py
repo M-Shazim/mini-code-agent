@@ -69,3 +69,15 @@ def test_model_list_and_bubble_width(tmp_path, monkeypatch):
     win.add_user("hi", [])
     bubble = win.chat.findChildren(gui.QFrame, "user")[-1]
     assert bubble.maximumWidth() < 120  # a short message gets a small bubble
+
+
+def test_popup_waits_for_the_answer(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(gui, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    monkeypatch.setattr(gui, "list_models", lambda *a: [])
+    win = gui.MainWindow()
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(50, lambda: win.findChild(gui.Dialog).default.click())
+    assert gui.confirm(win, "Delete this chat?", "text", "Delete", "danger") is True
+    QTimer.singleShot(50, lambda: win.findChild(gui.Dialog).reject())
+    assert gui.confirm(win, "Delete this chat?", "text") is False
