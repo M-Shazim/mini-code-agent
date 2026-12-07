@@ -1,0 +1,54 @@
+[
+ {
+  "task": "cli_wordstats",
+  "passed": 9,
+  "total": 9,
+  "status": "done",
+  "turns": 41,
+  "tools": 39,
+  "app_checks": 3,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.2798,
+  "seconds": 297
+ },
+ {
+  "task": "fix_shop",
+  "passed": 6,
+  "total": 6,
+  "status": "done",
+  "turns": 11,
+  "tools": 8,
+  "app_checks": 1,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0451,
+  "seconds": 122
+ },
+ {
+  "task": "quiz_gui",
+  "passed": 8,
+  "total": 8,
+  "status": "error: Not enough balance on the API account (402). {\n    \"error\": {\n        \"message\":",
+  "turns": 0,
+  "tools": 18,
+  "app_checks": 0,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0785,
+  "seconds": 131
+ },
+ {
+  "task": "spec_library",
+  "passed": 0,
+  "total": 3,
+  "status": "error: Not enough balance on the API account (402). {\n    \"error\": {\n        \"message\":",
+  "turns": 0,
+  "tools": 1,
+  "app_checks": 0,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0011,
+  "seconds": 3
+ }
+]
