@@ -1,0 +1,93 @@
+from mini_agent.tools import TOOL_SPECS, Tools, truncate
+
+
+def make(tmp_path, answer=None):
+    out = tmp_path / "out"
+    asked = []
+
+    def ask(question):
+        asked.append(question)
+        return answer
+
+    return Tools(out, ask=ask if answer else None), out, asked
+
+
+def test_write_read_list(tmp_path):
+    t, out, _ = make(tmp_path)
+    assert "wrote" in t.run("write_file", {"path": "pkg/game.py", "content": "x = 1\n"})
+    assert t.run("read_file", {"path": "pkg/game.py"}) == "x = 1\n"
+    assert t.run("list_files", {}) == "pkg/game.py"
+
+
+def test_write_outside_is_always_blocked(tmp_path):
+    t, out, _ = make(tmp_path, answer="run")  # even if the user would say yes
+    for bad in ["../evil.txt", str(tmp_path / "evil.txt"), "a/../../evil.txt"]:
+        assert t.run("write_file", {"path": bad, "content": "x"}).startswith("Error: writing outside")
+    assert not (tmp_path / "evil.txt").exists()
+
+
+def test_symlink_escape_is_blocked(tmp_path):
+    t, out, _ = make(tmp_path)
+    (tmp_path / "secret").mkdir()
+    (out / "link").symlink_to(tmp_path / "secret")
+    assert t.run("write_file", {"path": "link/x.txt", "content": "x"}).startswith("Error: writing outside")
+
+
+def test_read_outside_asks_user(tmp_path):
+    (tmp_path / "notes.txt").write_text("hi")
+    t, _, asked = make(tmp_path)  # no ask function -> deny
+    assert t.run("read_file", {"path": "../notes.txt"}).startswith("Error: user denied")
+
+    t, _, asked = make(tmp_path, answer="once")
+    assert t.run("read_file", {"path": "../notes.txt"}) == "hi"
+    t.run("read_file", {"path": "../notes.txt"})
+    assert len(asked) == 2  # "once" asks every time
+
+    t, _, asked = make(tmp_path, answer="run")
+    t.run("read_file", {"path": "../notes.txt"})
+    t.run("read_file", {"path": "../notes.txt"})
+    assert len(asked) == 1  # "run" remembers
+
+
+def test_edit_file_must_match_once(tmp_path):
+    t, out, _ = make(tmp_path)
+    t.run("write_file", {"path": "a.py", "content": "a = 1\nb = 1\n"})
+    assert "not found" in t.run("edit_file", {"path": "a.py", "old_text": "c = 1", "new_text": "c = 2"})
+    assert "2 times" in t.run("edit_file", {"path": "a.py", "old_text": " = 1", "new_text": " = 2"})
+    assert t.run("edit_file", {"path": "a.py", "old_text": "b = 1", "new_text": "b = 2"}) == "edited a.py"
+    assert (out / "a.py").read_text() == "a = 1\nb = 2\n"
+
+
+def test_run_command(tmp_path):
+    t, out, _ = make(tmp_path)
+    t.run("write_file", {"path": "hello.py", "content": "print('hi')\n"})
+    assert t.run("run_command", {"command": "python hello.py"}) == "exit code 0\nhi"
+    assert "only python and pytest" in t.run("run_command", {"command": "rm -rf ."})
+    assert "not allowed" in t.run("run_command", {"command": "python hello.py && rm -rf ."})
+    assert "not allowed" in t.run("run_command", {"command": "python hello.py > ../x"})
+
+
+def test_pytest_runs_in_output_folder(tmp_path):
+    t, _, _ = make(tmp_path)
+    t.run("write_file", {"path": "test_ok.py", "content": "def test_ok():\n    assert 1 + 1 == 2\n"})
+    result = t.run("run_command", {"command": "pytest -q"})
+    assert result.startswith("exit code 0") and "1 passed" in result
+
+
+def test_bad_calls_return_errors(tmp_path):
+    t, _, _ = make(tmp_path)
+    assert t.run("delete_everything", {}).startswith("Error: unknown tool")
+    assert t.run("read_file", {}).startswith("Error: bad arguments")
+    assert t.run("read_file", {"path": "missing.py"}).startswith("Error: file not found")
+
+
+def test_truncate_keeps_start_and_end():
+    text = "START" + "x" * 50_000 + "END"
+    cut = truncate(text, limit=100)
+    assert cut.startswith("START") and cut.endswith("END") and "cut" in cut
+
+
+def test_every_tool_has_a_spec(tmp_path):
+    t, _, _ = make(tmp_path)
+    for spec in TOOL_SPECS:
+        assert not t.run(spec["function"]["name"], {}).startswith("Error: unknown tool")

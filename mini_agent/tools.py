@@ -1,0 +1,226 @@
+"""The agent's tools: what the AI is allowed to do on disk.
+
+Rules:
+- write/edit only inside the output folder (never outside, no exceptions)
+- reading outside the output folder needs the user's OK
+- commands run inside the output folder, only python/pytest, with a timeout
+"""
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
+MAX_LIST = 500           # entries returned by list_files
+COMMAND_TIMEOUT = 120    # seconds
+SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
+SHELL_TRICKS = re.compile(r"[;&|<>`$]")  # no chaining, pipes, redirects or substitution
+
+# Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
+TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List files under a folder (recursive). Paths are relative to the output folder.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string", "description": "Folder to list, default '.'"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": "Read a text file and return its content.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Create or overwrite a file inside the output folder. Missing folders are created.",
+            "parameters": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace old_text with new_text in a file. old_text must appear exactly once; "
+                           "include enough surrounding lines to make it unique.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "old_text": {"type": "string"},
+                    "new_text": {"type": "string"},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": "Run a python or pytest command inside the output folder, e.g. "
+                           "'pytest -q' or 'python -m space_fractions --selftest'. "
+                           "No pipes, redirects or '&&'. Returns exit code and output.",
+            "parameters": {
+                "type": "object",
+                "properties": {"command": {"type": "string"}},
+                "required": ["command"],
+            },
+        },
+    },
+]
+
+
+class ToolError(Exception):
+    pass
+
+
+def truncate(text, limit=MAX_OUTPUT):
+    """Keep the start and the end; errors usually sit at the bottom."""
+    if len(text) <= limit:
+        return text
+    half = limit // 2
+    return f"{text[:half]}\n\n[... {len(text) - 2 * half} chars cut ...]\n\n{text[-half:]}"
+
+
+def python_cmd():
+    # shortcut: uses the current interpreter; the Windows .exe needs its own entry point (step 9)
+    return [sys.executable]
+
+
+class Tools:
+    def __init__(self, root, ask=None):
+        """root: the output folder. ask(question) -> 'once' | 'run' | 'deny' (None means deny)."""
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.ask = ask
+        self.allowed_outside = set()  # paths the user allowed "for this run"
+
+    # ---- path checks ----
+
+    def resolve(self, path):
+        # relative paths start at the output folder; resolve() also follows symlinks
+        return (self.root / (path or ".")).resolve()
+
+    def inside(self, p):
+        return p == self.root or self.root in p.parents
+
+    def check_write_path(self, path):
+        p = self.resolve(path)
+        if not self.inside(p):
+            raise ToolError(f"writing outside the output folder is not allowed: {path}")
+        return p
+
+    def check_read_path(self, path):
+        p = self.resolve(path)
+        if self.inside(p) or p in self.allowed_outside:
+            return p
+        answer = self.ask(f"The agent wants to read outside the output folder:\n{p}") if self.ask else "deny"
+        if answer == "run":
+            self.allowed_outside.add(p)
+        elif answer != "once":
+            raise ToolError(f"user denied access to {p}")
+        return p
+
+    # ---- tools ----
+
+    def list_files(self, path="."):
+        base = self.check_read_path(path)
+        if not base.is_dir():
+            raise ToolError(f"not a folder: {path}")
+        files = []
+        for f in sorted(base.rglob("*")):
+            if any(part in SKIP_DIRS for part in f.relative_to(base).parts):
+                continue
+            if f.is_file():
+                files.append(str(f.relative_to(base)).replace("\\", "/"))
+            if len(files) >= MAX_LIST:
+                files.append(f"... stopped at {MAX_LIST} files")
+                break
+        return "\n".join(files) or "(empty)"
+
+    def read_file(self, path):
+        p = self.check_read_path(path)
+        if not p.is_file():
+            raise ToolError(f"file not found: {path}")
+        return p.read_text(encoding="utf-8", errors="replace")
+
+    def write_file(self, path, content):
+        p = self.check_write_path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+        return f"wrote {path} ({len(content)} chars)"
+
+    def edit_file(self, path, old_text, new_text):
+        p = self.check_write_path(path)
+        if not p.is_file():
+            raise ToolError(f"file not found: {path}")
+        text = p.read_text(encoding="utf-8")
+        count = text.count(old_text) if old_text else 0
+        if count == 0:
+            raise ToolError("old_text not found; read the file again and copy the text exactly")
+        if count > 1:
+            raise ToolError(f"old_text found {count} times; add more surrounding lines so it is unique")
+        p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
+        return f"edited {path}"
+
+    def run_command(self, command):
+        if SHELL_TRICKS.search(command):
+            raise ToolError("pipes, redirects, '&&', ';' and '$' are not allowed; run one command at a time")
+        try:
+            args = shlex.split(command)
+        except ValueError as e:
+            raise ToolError(f"could not parse command: {e}")
+        if not args:
+            raise ToolError("empty command")
+        if args[0] in ("python", "python3", "py"):
+            args = python_cmd() + args[1:]
+        elif args[0] == "pytest":
+            args = python_cmd() + ["-m", "pytest"] + args[1:]
+        else:
+            raise ToolError("only python and pytest commands are allowed")
+        try:
+            r = subprocess.run(args, cwd=self.root, capture_output=True, text=True,
+                               timeout=COMMAND_TIMEOUT, encoding="utf-8", errors="replace")
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"command timed out after {COMMAND_TIMEOUT}s (a GUI window left open?)")
+        return f"exit code {r.returncode}\n{r.stdout}{r.stderr}".strip()
+
+    # ---- dispatch ----
+
+    def run(self, name, args):
+        """Run a tool by name. Errors are returned as text so the AI can fix them itself."""
+        func = {
+            "list_files": self.list_files,
+            "read_file": self.read_file,
+            "write_file": self.write_file,
+            "edit_file": self.edit_file,
+            "run_command": self.run_command,
+        }.get(name)
+        if func is None:
+            return f"Error: unknown tool {name}"
+        try:
+            return truncate(func(**args))
+        except ToolError as e:
+            return f"Error: {e}"
+        except TypeError as e:  # wrong or missing arguments from the AI
+            return f"Error: bad arguments for {name}: {e}"
+        except OSError as e:
+            return f"Error: {e}"
