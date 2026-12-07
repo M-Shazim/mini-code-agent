@@ -58,9 +58,11 @@ def _plain(args, cwd, timeout, env):
 # ---------------- Linux: bubblewrap ----------------
 
 def _bwrap_args(root):
-    return ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            "--tmpfs", "/tmp", "--bind", root, root,
-            "--unshare-all", "--die-with-parent", "--new-session", "--chdir", root, "--"]
+    args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    if os.environ.get("DISPLAY") and os.path.isdir("/tmp/.X11-unix"):
+        # let GUI programs open windows so the agent can check they start; files and network stay blocked
+        args += ["--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"]
+    return args + ["--bind", root, root, "--unshare-all", "--die-with-parent", "--new-session", "--chdir", root, "--"]
 
 
 def _bwrap_works():

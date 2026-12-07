@@ -143,3 +143,18 @@ def test_every_tool_has_a_spec(tmp_path):
     t, _, _ = make(tmp_path)
     for spec in TOOL_SPECS:
         assert not t.run(spec["function"]["name"], {}).startswith("Error: unknown tool")
+
+
+def test_long_running_program_is_stopped_and_reported(tmp_path):
+    tools, out, _ = make(tmp_path, "run")
+    (out / "app.py").write_text("import time\nprint('window open')\ntime.sleep(60)\n")
+    result = tools.run("run_command", {"command": "python app.py", "timeout": 2})
+    assert result.startswith("still running after 2s")
+    assert "window open" in result  # output printed before the stop is shown
+
+
+def test_other_commands_get_a_helpful_error(tmp_path):
+    tools, out, _ = make(tmp_path, "run")
+    result = tools.run("run_command", {"command": "find . -name x"})
+    assert "only python and pytest" in result and "list_files" in result
+    assert tools.run("run_command", {"command": "pytest", "timeout": "ten"}).startswith("Error: bad arguments")

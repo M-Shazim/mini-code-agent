@@ -79,12 +79,17 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a python or pytest command inside the output folder, e.g. "
-                           "'pytest -q' or 'python -m space_fractions --selftest'. "
-                           "One command, no shell features (pipes, &&, redirects). Returns exit code and output.",
+            "description": "Run one python or pytest command in the workspace, e.g. 'pytest -q' or "
+                           "'python main.py'. No shell features (pipes, &&, cd, redirects). Returns the exit code "
+                           "and output. Programs that keep running (GUI apps, servers) are stopped at the timeout "
+                           "and reported as still running, which means they started without crashing.",
             "parameters": {
                 "type": "object",
-                "properties": {"command": {"type": "string"}},
+                "properties": {
+                    "command": {"type": "string"},
+                    "timeout": {"type": "integer", "description": f"seconds, default and max {COMMAND_TIMEOUT}; "
+                                                                  "use about 10 to check a GUI app starts"},
+                },
                 "required": ["command"],
             },
         },
@@ -188,7 +193,7 @@ class Tools:
         p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
         return f"edited {path}"
 
-    def run_command(self, command):
+    def run_command(self, command, timeout=None):
         # no shell is used: ; && | > are passed to python as plain text and do nothing
         try:
             args = shlex.split(command)
@@ -201,16 +206,21 @@ class Tools:
         elif args[0] == "pytest":
             args = ["-m", "pytest"] + args[1:]
         else:
-            raise ToolError("only python and pytest commands are allowed")
+            raise ToolError(f"only python and pytest can be run, not '{args[0]}'. Commands already start in the "
+                            "workspace (no cd needed); use list_files and read_file to look around.")
         if not args:
             raise ToolError("give a script or -m module to run")
         self.check_command(command)
         # every command runs under the guard, inside the OS sandbox when available
         full = python_cmd() + [str(GUARD), str(self.root)] + args
+        limit = max(1, min(int(timeout or COMMAND_TIMEOUT), COMMAND_TIMEOUT))
         try:
-            code, output = sandbox.run(full, self.root, COMMAND_TIMEOUT, self.command_env())
-        except subprocess.TimeoutExpired:
-            raise ToolError(f"command timed out after {COMMAND_TIMEOUT}s (a GUI window left open?)")
+            code, output = sandbox.run(full, self.root, limit, self.command_env())
+        except subprocess.TimeoutExpired as e:
+            so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
+                             for x in (e.stdout, e.stderr) if x)
+            return (f"still running after {limit}s, so it was stopped. For a program that waits for the user "
+                    f"(GUI app, server) this means it started without crashing.\nOutput so far:\n{so_far}").strip()
         return f"exit code {code}\n{output}".strip()
 
     def check_command(self, command):
@@ -228,7 +238,7 @@ class Tools:
         tmp = self.root / ".tmp"
         tmp.mkdir(exist_ok=True)
         env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp),
-                   PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
                    PYTEST_ADDOPTS="-p no:cacheprovider")  # no .pytest_cache left in the project
         return env
 
@@ -249,7 +259,7 @@ class Tools:
             return truncate(func(**args))
         except ToolError as e:
             return f"Error: {e}"
-        except TypeError as e:  # wrong or missing arguments from the AI
+        except (TypeError, ValueError) as e:  # wrong or missing arguments from the AI
             return f"Error: bad arguments for {name}: {e}"
         except OSError as e:
             return f"Error: {e}"
