@@ -255,8 +255,11 @@ class MainWindow(QMainWindow):
         row.addStretch()
         self.model = QComboBox()
         self.model.setEditable(True)  # other providers use other model names
-        self.model.addItems(MODELS)
-        self.model.setCurrentText(self.store.value("model", MODELS[0]))
+        models = MODELS[self.settings["provider"]]
+        saved = self.store.value("model", models[0])
+        other = any(saved in names for p, names in MODELS.items() if p != self.settings["provider"])
+        self.model.addItems(models)
+        self.model.setCurrentText(models[0] if other else saved)  # a name from another provider would fail
         self.model.setMinimumWidth(190)
         row.addWidget(self.model)
         gear = QToolButton(text="⚙")
@@ -499,6 +502,9 @@ class MainWindow(QMainWindow):
     def open_settings(self):
         dlg = SettingsDialog(self, self.settings)
         if dlg.exec():
+            if dlg.provider.currentText() != self.settings["provider"]:  # model names differ per provider
+                self.model.clear()
+                self.model.addItems(MODELS[dlg.provider.currentText()])
             self.settings = {"key": dlg.key.text().strip(), "provider": dlg.provider.currentText(),
                              "remember": dlg.remember.isChecked()}
             self.store.setValue("provider", self.settings["provider"])
@@ -540,6 +546,7 @@ class MainWindow(QMainWindow):
     # ---------------- sending ----------------
 
     def _llm(self):
+        self.store.setValue("model", self.model.currentText().strip())
         return LLM(self.settings["key"], self.settings["provider"], self.model.currentText().strip())
 
     def send_or_stop(self):

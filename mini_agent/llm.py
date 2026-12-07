@@ -100,7 +100,8 @@ class LLM:
                 if e.code == 403 and "FreeTier" in detail:
                     raise LLMError(f"This free model only works inside the opencode app (403): {detail}")
                 if e.code == 402:
-                    raise LLMError(f"Not enough balance on the API account (402): {detail}")
+                    hint = " On OpenRouter, pick a model ending in ':free'." if self.provider == "openrouter" else ""
+                    raise LLMError(f"Not enough balance on the API account (402).{hint} {detail}")
                 if e.code not in RETRY_CODES or attempt == RETRIES:
                     raise LLMError(f"HTTP {e.code}: {detail}")
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:

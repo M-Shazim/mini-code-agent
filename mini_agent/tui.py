@@ -79,7 +79,7 @@ class AgentTUI(App):
         load_env()
         self.key = os.environ.get("DEEPSEEK_API_KEY", "")
         self.provider = "deepseek"
-        self.model = MODELS[0]
+        self.model = MODELS["deepseek"][0]
         self.workspace = os.getcwd()
         self.session = None
         self.stop = None
@@ -260,7 +260,7 @@ class AgentTUI(App):
         elif name == "/model" and arg:
             self.model = arg
         elif name == "/provider" and arg in PROVIDERS:
-            self.provider = arg
+            self.provider, self.model = arg, MODELS[arg][0]
         elif name == "/key" and arg:
             self.key = arg
             self.note("API key set for this run.")
