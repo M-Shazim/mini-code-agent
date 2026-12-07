@@ -63,9 +63,9 @@ def test_run_command(tmp_path):
     t.run("write_file", {"path": "hello.py", "content": "print('hi')\n"})
     assert t.run("run_command", {"command": "python hello.py"}) == "exit code 0\nhi"
     assert "only python and pytest" in t.run("run_command", {"command": "rm -rf ."})
-    # no shell: these are just extra arguments for hello.py, nothing is chained or redirected
-    assert t.run("run_command", {"command": "python hello.py && rm -rf ."}) == "exit code 0\nhi"
-    assert t.run("run_command", {"command": "python hello.py > ../x"}) == "exit code 0\nhi"
+    # no shell: chaining and redirects are refused, nothing runs
+    assert "no shell" in t.run("run_command", {"command": "python hello.py && rm -rf ."})
+    assert "no shell" in t.run("run_command", {"command": "python hello.py > ../x"})
     assert (out / "hello.py").exists() and not (tmp_path / "x").exists()
     # python code with ; and quotes works
     assert t.run("run_command", {"command": "python -c \"import os; print('a;b')\""}) == "exit code 0\na;b"
@@ -158,3 +158,20 @@ def test_other_commands_get_a_helpful_error(tmp_path):
     result = tools.run("run_command", {"command": "find . -name x"})
     assert "only python and pytest" in result and "list_files" in result
     assert tools.run("run_command", {"command": "pytest", "timeout": "ten"}).startswith("Error: bad arguments")
+
+
+def test_shell_habits_are_simplified(tmp_path):
+    tools, out, _ = make(tmp_path, "run")
+    (out / "app.py").write_text("print('hi')\n")
+    result = tools.run("run_command", {"command": f"cd {out} && python app.py 2>&1 | tail -5"})
+    assert "exit code 0" in result and "hi" in result and "(note: ignored" in result
+    assert tools.run("run_command", {"command": "timeout 1 python -c \"import time; time.sleep(5)\""}).find(
+        "still running after 1s") >= 0
+    assert "no shell" in tools.run("run_command", {"command": "python app.py > log.txt"})
+    assert "workspace root" in tools.run("run_command", {"command": "cd /etc && python app.py"})
+
+
+def test_remember_appends_a_note(tmp_path):
+    tools, out, _ = make(tmp_path)
+    assert tools.run("remember", {"note": "models done,\n next: UI"}) == "saved to memory"
+    assert "models done, next: UI" in (out / ".mini_agent" / "memory.md").read_text()

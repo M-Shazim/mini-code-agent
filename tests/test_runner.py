@@ -125,3 +125,10 @@ def test_memory_is_shown_and_stops_are_noted(tmp_path):
     reopened.send("go on")
     system = llm2.seen[0][0]["content"]
     assert "- next: the UI" in system and "stopped early" in system  # the reopened chat sees the new notes
+
+
+def test_outcome_is_saved_when_the_agent_keeps_no_notes(tmp_path):
+    from mini_agent.runner import read_memory
+    llm = fake([tool_reply(call("list_files", {"path": "."})), answer("Built the app, 12 tests pass.")])
+    Session(tmp_path / "ws", llm).send("build it")
+    assert "Built the app, 12 tests pass." in read_memory(tmp_path / "ws")

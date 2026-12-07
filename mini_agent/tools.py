@@ -6,9 +6,11 @@ Rules:
 - commands run inside the output folder, only python/pytest, with a timeout
 """
 import os
+import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from mini_agent import sandbox
@@ -19,10 +21,25 @@ SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
 COMMAND_TIMEOUT = 120    # seconds
+MEMORY_FILE = ".mini_agent/memory.md"  # the agent's notes about this workspace
+SHELL_TOKENS = {"|", "||", "&&", ";", ">", ">>", "<", "&"}
 SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
 TOOL_SPECS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "Save a short note to this workspace's memory (what is done, what is next, a decision "
+                           "and why, a known problem). Notes are shown to you again in every later session.",
+            "parameters": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+            },
+        },
+    },
     {
         "type": "function",
         "function": {
@@ -193,8 +210,39 @@ class Tools:
         p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
         return f"edited {path}"
 
+    def remember(self, note):
+        note = " ".join(note.split())
+        if not note:
+            raise ToolError("empty note")
+        path = self.root / MEMORY_FILE
+        path.parent.mkdir(exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"- {time.strftime('%Y-%m-%d %H:%M')}: {note}\n")
+        return "saved to memory"
+
+    def simplify(self, command, timeout):
+        """Models often write shell habits. There is no shell, so drop the harmless ones and say so."""
+        notes = []
+        m = re.match(r"\s*cd\s+(\S+)\s*&&\s*(.*)", command, re.S)
+        if m:
+            if self.resolve(m.group(1).strip("'\"")) != self.root:
+                raise ToolError("commands always run in the workspace root; use paths relative to it instead of cd")
+            command = m.group(2)
+            notes.append("cd (already in the workspace)")
+        m = re.match(r"\s*timeout\s+(\d+)s?\s+(.*)", command, re.S)
+        if m:
+            timeout, command = int(m.group(1)), m.group(2)
+            notes.append("timeout (used as the timeout setting)")
+        for pattern in (r"\s*\|\|\s*true\s*$", r"\s*\|\s*(head|tail)\b[^|]*$", r"\s+2>&1"):
+            found = re.search(pattern, command)
+            if found:
+                notes.append(f"'{found.group(0).strip()}' (output is already captured and shortened)")
+                command = command[:found.start()] + command[found.end():]
+        return command.strip(), timeout, notes
+
     def run_command(self, command, timeout=None):
-        # no shell is used: ; && | > are passed to python as plain text and do nothing
+        # no shell is used: common shell habits are simplified, anything else is refused
+        command, timeout, notes = self.simplify(command, timeout)
         try:
             args = shlex.split(command)
         except ValueError as e:
@@ -210,6 +258,8 @@ class Tools:
                             "workspace (no cd needed); use list_files and read_file to look around.")
         if not args:
             raise ToolError("give a script or -m module to run")
+        if SHELL_TOKENS & set(args):
+            raise ToolError("no shell here: run one command without pipes, &&, ; or redirects")
         self.check_command(command)
         # every command runs under the guard, inside the OS sandbox when available
         full = python_cmd() + [str(GUARD), str(self.root)] + args
@@ -219,9 +269,13 @@ class Tools:
         except subprocess.TimeoutExpired as e:
             so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
                              for x in (e.stdout, e.stderr) if x)
-            return (f"still running after {limit}s, so it was stopped. For a program that waits for the user "
+            return (self._noted(notes) + f"still running after {limit}s, so it was stopped. For a program that waits for the user "
                     f"(GUI app, server) this means it started without crashing.\nOutput so far:\n{so_far}").strip()
-        return f"exit code {code}\n{output}".strip()
+        return (self._noted(notes) + f"exit code {code}\n{output}").strip()
+
+    @staticmethod
+    def _noted(notes):
+        return f"(note: ignored {', '.join(notes)})\n" if notes else ""
 
     def check_command(self, command):
         if self.commands_allowed:
@@ -252,6 +306,7 @@ class Tools:
             "write_file": self.write_file,
             "edit_file": self.edit_file,
             "run_command": self.run_command,
+            "remember": self.remember,
         }.get(name)
         if func is None:
             return f"Error: unknown tool {name}"

@@ -13,7 +13,7 @@ from mini_agent import sandbox
 from mini_agent.agent import Agent
 from mini_agent.docs_to_json import build_spec
 from mini_agent.prompts import build_task, system_prompt
-from mini_agent.tools import Tools
+from mini_agent.tools import MEMORY_FILE, Tools
 
 # suggested models per provider; the first is the default. Any other model name can be typed in.
 MODELS = {
@@ -23,7 +23,7 @@ MODELS = {
 }
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
 LOG_DIR = ".mini_agent"  # session logs inside the workspace
-MEMORY = f"{LOG_DIR}/memory.md"  # the agent's notes about this workspace, read at the start of every chat
+MEMORY = MEMORY_FILE  # the agent's notes about this workspace, read at the start of every chat
 MEMORY_LIMIT = 12_000  # characters shown to the model; the newest part is kept
 
 
@@ -152,6 +152,7 @@ class Session:
         self._event("user", json.dumps({"text": text, "files": attachments}))
         started = time.time()
         self.agent.messages[0] = {"role": "system", "content": self._system_prompt()}
+        notes_before = read_memory(self.workspace)
         try:
             result = self.agent.send(message)
         except Exception as e:
@@ -162,6 +163,10 @@ class Session:
             self.save()  # keep the chat even if the model call failed
             shutil.rmtree(self.workspace / ".tmp", ignore_errors=True)  # temp files from commands
         result["seconds"] = round(time.time() - started)
+        if result["status"] == "done" and read_memory(self.workspace) == notes_before and result["turns"] > 1:
+            # the agent did work but saved no notes: keep at least the outcome for the next session
+            add_memory(self.workspace, "finished a request without saving notes. Its final answer began: "
+                                       + " ".join(result["answer"].split())[:300])
         if result["status"] != "done":
             add_memory(self.workspace, f"the last run stopped early ({result['status']}) after {result['turns']} "
                                        "steps. Continue from the notes and the files.")
