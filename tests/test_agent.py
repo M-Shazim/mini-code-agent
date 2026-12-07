@@ -202,3 +202,23 @@ def test_tokens_are_counted(tmp_path):
     agent.send("b")
     assert agent.tokens == {"input": 200, "cached": 0, "output": 40}
     assert any(k == "turn" and "(0 cached)" in t for k, t in events)
+
+
+def test_old_bulky_steps_are_compacted(tmp_path):
+    big = "x = 1\n" * 1000  # 6,000 chars
+    replies = [tool_reply(call("write_file", {"path": f"f{i}.py", "content": big})) for i in range(20)]
+    replies += [tool_reply(call("read_file", {"path": "f0.py"})), answer("done")]
+    agent, llm, events = make_agent(tmp_path, replies)
+    agent.compact_at = 50  # FakeLLM reports 100 prompt tokens, so every call is "too big"
+    agent.review = False
+    agent.send("write many files")
+
+    last = llm.seen[-1]
+    first_write = last[2]["tool_calls"][0]["function"]["arguments"]
+    assert json.loads(first_write)["content"].startswith("[6,000 chars, written to f0.py")
+    assert last[1]["content"] == "write many files"  # the request itself is never shrunk
+    newest_read = last[-1]["content"]  # recent messages are untouched
+    assert newest_read == big
+    assert (tmp_path / "out" / "f0.py").read_text() == big  # files on disk are untouched
+    compactions = [t for k, t in events if k == "check" and t.startswith("compacted")]
+    assert 1 <= len(compactions) <= 2  # done in batches, not on every call

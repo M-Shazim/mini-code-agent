@@ -13,6 +13,11 @@ MAX_TURNS = 60     # model calls per user message
 CLAIM_CHECKS = 2   # times per message the app may send the agent back to fix a command it claimed works
 TASK_CHECKS = 2    # times per message the app may send the agent back because tasks are still open
 REVIEW_CHARS = 80_000  # most file text the reviewer is shown (about 20K tokens)
+# Compaction: when a call's prompt passes COMPACT_AT tokens, old bulky parts of the conversation are shrunk
+# in one batch. Done rarely, because DeepSeek's cheap cache only covers an unchanged start of the conversation.
+COMPACT_AT = 60_000
+KEEP_RECENT = 12   # newest messages are never shrunk
+BIG = 1_500        # characters; shorter tool results and arguments are left alone
 
 REVIEWER = """You review the work of a coding agent. You did not write it, so look at it with fresh eyes.
 You get the user's request, the agent's task list, the files it changed and its final answer.
@@ -39,6 +44,9 @@ class Agent:
         self.cost = 0.0
         self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
         self.tokens = {"input": 0, "cached": 0, "output": 0}  # totals for the session
+        self.compact_at = COMPACT_AT
+        self.last_prompt = 0     # prompt tokens of the latest call
+        self.compacted_upto = 1  # messages before this index are already shrunk
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
         self.review = review  # a second model call checks the work before it counts as done
@@ -61,7 +69,10 @@ class Agent:
                 return self._result("budget", turn - 1,
                                     f"stopped at ${self.cost:.4f}: the next call could pass ${self.cost_limit:.2f}")
 
+            if self.last_prompt > self.compact_at:
+                self._compact()
             message, usage, cost = self.llm.chat(messages, TOOL_SPECS)
+            self.last_prompt = usage.get("prompt_tokens", 0)
             self._count(usage)
             self.cost += cost
             self.biggest_call = max(self.biggest_call, cost)
@@ -172,6 +183,25 @@ class Agent:
         self.on_event("review", "approved" if approved else verdict)
         return None if approved else verdict
 
+    def _compact(self):
+        """Shrink old file contents, tool outputs and reasoning. Files stay on disk, so nothing is lost."""
+        end = len(self.messages) - KEEP_RECENT
+        if end - self.compacted_upto < KEEP_RECENT:
+            return  # too little new to shrink: keep the cached start of the conversation as it is
+        before = sum(len(json.dumps(m)) for m in self.messages)
+        for m in self.messages[max(self.compacted_upto, 2):end]:  # 0 is the system prompt, 1 the first request
+            if m.get("role") == "tool" and len(m.get("content") or "") > BIG:
+                text = m["content"]
+                m["content"] = text[:600] + f"\n...[{len(text):,} chars cut to save context; run the tool again if needed]"
+            if m.get("role") == "assistant":
+                if len(m.get("reasoning_content") or "") > 500:
+                    m["reasoning_content"] = m["reasoning_content"][:500] + " ...[cut]"
+                for call in m.get("tool_calls") or []:
+                    call["function"]["arguments"] = _shrink_args(call["function"].get("arguments") or "{}")
+        self.compacted_upto = end
+        after = sum(len(json.dumps(m)) for m in self.messages)
+        self.on_event("check", f"compacted old steps to save context: {before:,} -> {after:,} characters")
+
     def _count(self, usage):
         self.tokens["input"] += usage.get("prompt_tokens", 0)
         self.tokens["cached"] += cached_tokens(usage)
@@ -209,6 +239,20 @@ def _commands_in(text, limit=4):
         if re.match(r"(python3?|py|pytest)(\s|$)", line) and line not in commands:
             commands.append(line)
     return commands[:limit]
+
+
+def _shrink_args(raw_args):
+    """Replace big argument values (whole files written) with a short note; keep valid JSON."""
+    try:
+        args = json.loads(raw_args)
+    except ValueError:
+        return raw_args
+    if not isinstance(args, dict):
+        return raw_args
+    for key, value in args.items():
+        if isinstance(value, str) and len(value) > BIG:
+            args[key] = f"[{len(value):,} chars, written to {args.get('path', 'the file')}; read the file to see it]"
+    return json.dumps(args, ensure_ascii=False)
 
 
 def _arg(raw_args, key):
