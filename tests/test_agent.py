@@ -8,14 +8,20 @@ from mini_agent.tools import Tools
 class FakeLLM:
     """Plays back scripted replies instead of calling a real model."""
 
-    def __init__(self, replies, cost=0.01):
+    def __init__(self, replies, cost=0.01, reviews=()):
         self.replies = list(replies)
+        self.reviews = list(reviews)  # answers to review calls; "APPROVED" when none are left
         self.cost = cost
-        self.seen = []  # copy of the messages sent on each call
+        self.seen = []  # copy of the messages sent on each agent call
+        self.reviewed = []  # the prompts review calls got
 
     def chat(self, messages, tools=None):
+        usage = {"prompt_tokens": 100, "completion_tokens": 20}
+        if tools is None:  # the reviewer is the only call made without tools
+            self.reviewed.append(messages[-1]["content"])
+            return answer(self.reviews.pop(0) if self.reviews else "APPROVED"), usage, 0.0
         self.seen.append(json.loads(json.dumps(messages)))
-        return self.replies.pop(0), {"prompt_tokens": 100, "completion_tokens": 20}, self.cost
+        return self.replies.pop(0), usage, self.cost
 
 
 def call(name, args, id="c1"):
@@ -164,3 +170,27 @@ def test_open_task_nudges_are_limited(tmp_path):
         answer("done"), answer("done"), answer("really done"),
     ])
     assert agent.send("x")["answer"] == "really done"  # sent back twice, then the answer is accepted
+
+
+def test_review_finds_issues_and_the_agent_fixes_them(tmp_path):
+    llm = FakeLLM([
+        tool_reply(call("write_file", {"path": "calc.py", "content": "def add(a, b):\n    return a - b\n"})),
+        answer("Done: add() works."),
+        tool_reply(call("edit_file", {"path": "calc.py", "old_text": "a - b", "new_text": "a + b"})),
+        answer("Fixed add()."),
+    ], reviews=["1. calc.py: add() subtracts. Change `a - b` to `a + b`."])
+    agent = Agent(llm, Tools(tmp_path / "out", ask=lambda q: "run"), "system", on_event=lambda k, t: None)
+    result = agent.send("write add(a, b)")
+    assert result["answer"] == "Fixed add()."
+    assert (tmp_path / "out" / "calc.py").read_text() == "def add(a, b):\n    return a + b\n"
+    # the reviewer saw the request, the file and the claim, not the builder's conversation
+    assert len(llm.reviewed) == 1
+    review_prompt = llm.reviewed[0]
+    assert "write add(a, b)" in review_prompt and "return a - b" in review_prompt and "Done: add() works." in review_prompt
+    assert "[review by the app]" in llm.seen[2][-1]["content"]
+
+
+def test_chat_answers_are_not_reviewed(tmp_path):
+    agent, llm, _ = make_agent(tmp_path, [answer("Python is a language.")])
+    agent.send("what is python?")
+    assert llm.reviewed == []

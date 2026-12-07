@@ -11,11 +11,25 @@ COST_LIMIT = 1.00  # USD, hard limit for one session
 MAX_TURNS = 60     # model calls per user message
 CLAIM_CHECKS = 2   # times per message the app may send the agent back to fix a command it claimed works
 TASK_CHECKS = 2    # times per message the app may send the agent back because tasks are still open
+REVIEW_CHARS = 80_000  # most file text the reviewer is shown (about 20K tokens)
+
+REVIEWER = """You review the work of a coding agent. You did not write it, so look at it with fresh eyes.
+You get the user's request, the agent's task list, the files it changed and its final answer.
+
+Find real problems only:
+- requirements from the request that are missing or only half done,
+- things the final answer or README claims that the code does not do,
+- bugs a user would hit (crashes, wrong results, screens or states that never change, data that is not saved),
+- tests that do not really check what they claim.
+
+Reply with the single word APPROVED if there is nothing important to fix. Otherwise reply with at most
+8 numbered issues, most important first. Each issue: the file, what is wrong, and what to change.
+Do not praise, do not repeat the request, do not suggest optional extras."""
 
 
 class Agent:
     def __init__(self, llm, tools, system_prompt="", cost_limit=COST_LIMIT, max_turns=MAX_TURNS,
-                 on_event=None, stop=None):
+                 on_event=None, stop=None, review=True):
         self.llm = llm
         self.tools = tools
         self.cost_limit = cost_limit
@@ -25,6 +39,7 @@ class Agent:
         self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
+        self.review = review  # a second model call checks the work before it counts as done
 
     def send(self, text):
         """Add a user message and work until the model stops calling tools.
@@ -34,6 +49,8 @@ class Agent:
         ran = set()  # commands the agent really ran for this message
         checks_left = CLAIM_CHECKS
         task_checks_left = TASK_CHECKS
+        reviews_left = 1 if self.review else 0
+        changed = []  # files written or edited for this message, in order
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
                 return self._result("stopped", turn - 1, "stopped by user")
@@ -64,17 +81,27 @@ class Agent:
                     messages.append({"role": "user", "content": _open_tasks_message(open_tasks)})
                     continue
                 failures = self._check_claims(message.get("content") or "", ran) if checks_left else []
-                if not failures:
-                    return self._result("done", turn, message.get("content", ""))
-                checks_left -= 1
-                messages.append({"role": "user", "content": _claims_message(failures)})
-                continue
+                if failures:
+                    checks_left -= 1
+                    messages.append({"role": "user", "content": _claims_message(failures)})
+                    continue
+                if reviews_left and changed:
+                    reviews_left -= 1
+                    issues = self._review(text, changed, message.get("content") or "")
+                    if issues:
+                        messages.append({"role": "user", "content": _review_message(issues)})
+                        continue
+                return self._result("done", turn, message.get("content", ""))
 
             for call in calls:
                 name = call["function"]["name"]
                 raw = call["function"].get("arguments") or "{}"
                 if name == "run_command":
                     ran.add(_command_of(raw))
+                if name in ("write_file", "edit_file"):
+                    path = _arg(raw, "path")
+                    if path and path not in changed:
+                        changed.append(path)
                 result = self._run_tool(name, raw)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
@@ -117,6 +144,30 @@ class Agent:
                                    + (f"{len(failures)} failed" if failures else "all fine"))
         return failures
 
+    def _review(self, request, changed, answer):
+        """One model call with a fresh context. Returns the issues as text, or None if approved."""
+        files, used = [], 0
+        for path in changed:
+            content = self.tools.run("read_file", {"path": path})
+            if content.startswith("Error"):
+                continue  # deleted or moved since
+            if used + len(content) > REVIEW_CHARS:
+                files.append(f"--- {path}: not shown (review size limit)")
+                continue
+            used += len(content)
+            files.append(f"--- {path}\n{content}")
+        tasks = render_tasks(self.tools.read_tasks()) or "(no task list)"
+        prompt = (f"## Request\n{request}\n\n## Task list\n{tasks}\n\n## Files it changed\n" + "\n\n".join(files)
+                  + f"\n\n## Its final answer\n{answer}")
+        self.on_event("check", f"reviewing {len(changed)} changed file(s) with a fresh model call")
+        message, usage, cost = self.llm.chat([{"role": "system", "content": REVIEWER},
+                                              {"role": "user", "content": prompt}])
+        self.cost += cost
+        verdict = (message.get("content") or "").strip()
+        approved = verdict.upper().startswith("APPROVED") or not verdict
+        self.on_event("review", "approved" if approved else verdict)
+        return None if approved else verdict
+
     def _result(self, status, turns, answer):
         self.on_event("end", f"{status} after {turns} turns, total ${self.cost:.4f}")
         return {"status": status, "turns": turns, "cost": round(self.cost, 6), "answer": answer}
@@ -149,6 +200,19 @@ def _commands_in(text, limit=4):
         if re.match(r"(python3?|py|pytest)(\s|$)", line) and line not in commands:
             commands.append(line)
     return commands[:limit]
+
+
+def _arg(raw_args, key):
+    try:
+        return str(json.loads(raw_args).get(key, ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
+def _review_message(issues):
+    return ("[review by the app] A second model call reviewed your changes with fresh eyes and found:\n\n"
+            + issues + "\n\nFix each real issue (update your task list), check the fixes, then answer again. "
+            "If an issue is wrong, say why in your answer.")
 
 
 def _open_tasks_message(open_tasks):

@@ -706,6 +706,10 @@ class MainWindow(QMainWindow):
             self._add(label(text, "error"))
         elif kind in ("spec", "check"):
             self._add(label(text, "info"))
+        elif kind == "review":
+            self._add(label("Review: approved" if text == "approved" else f"Review found issues:\n{text}",
+                            "info" if text == "approved" else "fail"))
+            self._set_working("fixing review issues" if text != "approved" else "finishing")
         elif kind == "tasks":
             self._add(label(text, "output"))
             done = sum(line.startswith(("[x]", "[-]")) for line in text.splitlines())
