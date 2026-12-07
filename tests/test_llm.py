@@ -21,7 +21,7 @@ class FakeResponse(io.BytesIO):
         pass
 
 
-def fake_server(monkeypatch, replies):
+def fake_server(monkeypatch, replies, error_body=b'{"error":"x"}'):
     """replies: list of dicts (JSON reply) or ints (HTTP error code), used in order."""
     sent = []
 
@@ -29,7 +29,7 @@ def fake_server(monkeypatch, replies):
         sent.append(json.loads(req.data))
         r = replies.pop(0)
         if isinstance(r, int):
-            raise urllib.error.HTTPError(req.full_url, r, "err", {}, io.BytesIO(b'{"error":"x"}'))
+            raise urllib.error.HTTPError(req.full_url, r, "err", {}, io.BytesIO(error_body))
         return FakeResponse(json.dumps(r).encode())
 
     monkeypatch.setattr(llm.urllib.request, "urlopen", urlopen)
@@ -95,3 +95,10 @@ def test_zen_free_model_costs_nothing(monkeypatch):
     _, _, cost = LLM("k", "zen").chat([])
     assert cost == 0.0 and sent[0]["model"] == "deepseek-v4.1-flash-free"
     assert "thinking" not in sent[0] and "reasoning" not in sent[0]
+
+
+def test_usage_limit_is_not_retried(monkeypatch):
+    sent = fake_server(monkeypatch, [429], error_body=b'{"error":{"type":"FreeUsageLimitError"}}')
+    with pytest.raises(LLMError, match="limit"):
+        LLM("k", "zen").chat([])
+    assert len(sent) == 1

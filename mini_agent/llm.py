@@ -84,7 +84,8 @@ class LLM:
 
     def _post(self, body):
         payload = json.dumps(body).encode("utf-8")
-        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
+                   "User-Agent": "mini-code-agent/0.1"}  # some gateways block the default Python-urllib agent
         for attempt in range(RETRIES + 1):
             req = urllib.request.Request(self.url, data=payload, headers=headers, method="POST")
             try:
@@ -94,6 +95,8 @@ class LLM:
                 detail = e.read().decode("utf-8", errors="replace")[:500]
                 if e.code == 401:
                     raise LLMError("API key was rejected (401). Check the key.")
+                if e.code == 429 and ("UsageLimit" in detail or "quota" in detail.lower()):
+                    raise LLMError(f"Usage limit reached, waiting will not help (429): {detail}")
                 if e.code == 403 and "FreeTier" in detail:
                     raise LLMError(f"This free model only works inside the opencode app (403): {detail}")
                 if e.code == 402:
