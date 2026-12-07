@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 PROVIDERS = {
     "deepseek": {"url": "https://api.deepseek.com/chat/completions", "model": "deepseek-v4-pro"},
     "openrouter": {"url": "https://openrouter.ai/api/v1/chat/completions", "model": "deepseek/deepseek-v4-pro"},
+    # free DeepSeek Flash through OpenCode Zen, only for development testing
+    "zen": {"url": "https://opencode.ai/zen/v1/chat/completions", "model": "deepseek-v4.1-flash-free"},
 }
 
 # deepseek-v4-pro peak prices, USD per 1M tokens (api-docs.deepseek.com, checked 7 Dec 2026).
@@ -61,7 +63,7 @@ class LLM:
             body["tools"] = tools
         if self.provider == "deepseek":
             body["thinking"] = {"type": "enabled" if self.thinking else "disabled"}
-        else:
+        elif self.provider == "openrouter":
             body["reasoning"] = {"enabled": self.thinking}
 
         data = self._post(body)
@@ -70,7 +72,12 @@ class LLM:
         except (KeyError, IndexError, TypeError):
             raise LLMError(f"unexpected reply: {str(data)[:500]}")
         usage = data.get("usage", {})
-        cost = usage["cost"] if "cost" in usage else deepseek_cost(usage)
+        if "cost" in usage:
+            cost = usage["cost"]
+        elif self.provider == "zen" and self.model.endswith("-free"):
+            cost = 0.0
+        else:
+            cost = deepseek_cost(usage)
         # keep the whole message: DeepSeek needs reasoning_content sent back when tools are used
         message = {k: v for k, v in message.items() if v is not None and k != "refusal"}
         return message, usage, cost
@@ -87,6 +94,8 @@ class LLM:
                 detail = e.read().decode("utf-8", errors="replace")[:500]
                 if e.code == 401:
                     raise LLMError("API key was rejected (401). Check the key.")
+                if e.code == 403 and "FreeTier" in detail:
+                    raise LLMError(f"This free model only works inside the opencode app (403): {detail}")
                 if e.code == 402:
                     raise LLMError(f"Not enough balance on the API account (402): {detail}")
                 if e.code not in RETRY_CODES or attempt == RETRIES:
@@ -111,8 +120,12 @@ if __name__ == "__main__":
     from mini_agent.tools import TOOL_SPECS
 
     load_env()
-    provider = "deepseek" if os.environ.get("DEEPSEEK_API_KEY") else "openrouter"
-    llm = LLM(os.environ.get("DEEPSEEK_API_KEY") or os.environ["OPENROUTER_API_KEY"], provider)
+    # first key found wins: DEEPSEEK_API_KEY, OPENCODE_API_KEY, OPENROUTER_API_KEY
+    for provider, var in [("deepseek", "DEEPSEEK_API_KEY"), ("zen", "OPENCODE_API_KEY"),
+                          ("openrouter", "OPENROUTER_API_KEY")]:
+        if os.environ.get(var):
+            break
+    llm = LLM(os.environ[var], provider)
     messages = [{"role": "user", "content": "List the files in the current folder using a tool, then say how many there are."}]
     total = 0.0
     for turn in range(3):

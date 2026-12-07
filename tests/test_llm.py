@@ -88,3 +88,10 @@ def test_gives_up_after_retries(monkeypatch):
     fake_server(monkeypatch, [500, 500, 500, 500])
     with pytest.raises(LLMError, match="HTTP 500"):
         LLM("k").chat([])
+
+
+def test_zen_free_model_costs_nothing(monkeypatch):
+    sent = fake_server(monkeypatch, [reply({"role": "assistant", "content": "ok"}, {"completion_tokens": 9})])
+    _, _, cost = LLM("k", "zen").chat([])
+    assert cost == 0.0 and sent[0]["model"] == "deepseek-v4.1-flash-free"
+    assert "thinking" not in sent[0] and "reasoning" not in sent[0]
