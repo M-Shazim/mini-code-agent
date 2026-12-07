@@ -39,6 +39,12 @@ def is_peak(now=None):
     return now.weekday() < 5 and any(a <= now.hour < b for a, b in PEAK_HOURS_UTC)
 
 
+def cached_tokens(usage):
+    """Prompt tokens the provider served from its cache (DeepSeek and OpenAI-style names)."""
+    details = usage.get("prompt_tokens_details") or {}
+    return usage.get("prompt_cache_hit_tokens") or details.get("cached_tokens") or 0
+
+
 def deepseek_cost(usage, now=None):
     """Dollar cost of one call from DeepSeek's usage numbers."""
     prompt = usage.get("prompt_tokens", 0)

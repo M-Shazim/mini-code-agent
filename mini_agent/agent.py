@@ -5,6 +5,7 @@ The conversation is kept between messages, so the user can keep talking to the s
 import json
 import re
 
+from mini_agent.llm import cached_tokens
 from mini_agent.tools import TOOL_SPECS, render_tasks
 
 COST_LIMIT = 1.00  # USD, hard limit for one session
@@ -37,6 +38,7 @@ class Agent:
         self.on_event = on_event or (lambda kind, text: print(f"[{kind}] {text}"))
         self.cost = 0.0
         self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
+        self.tokens = {"input": 0, "cached": 0, "output": 0}  # totals for the session
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
         self.review = review  # a second model call checks the work before it counts as done
@@ -60,10 +62,11 @@ class Agent:
                                     f"stopped at ${self.cost:.4f}: the next call could pass ${self.cost_limit:.2f}")
 
             message, usage, cost = self.llm.chat(messages, TOOL_SPECS)
+            self._count(usage)
             self.cost += cost
             self.biggest_call = max(self.biggest_call, cost)
             messages.append(message)
-            self.on_event("turn", f"{turn}: in {usage.get('prompt_tokens', '?')} / out "
+            self.on_event("turn", f"{turn}: in {usage.get('prompt_tokens', '?')} ({cached_tokens(usage)} cached) / out "
                                   f"{usage.get('completion_tokens', '?')} tokens, ${cost:.4f} (total ${self.cost:.4f})")
             # DeepSeek returns its thinking as reasoning_content (OpenRouter: reasoning)
             thinking = message.get("reasoning_content") or message.get("reasoning")
@@ -162,11 +165,17 @@ class Agent:
         self.on_event("check", f"reviewing {len(changed)} changed file(s) with a fresh model call")
         message, usage, cost = self.llm.chat([{"role": "system", "content": REVIEWER},
                                               {"role": "user", "content": prompt}])
+        self._count(usage)
         self.cost += cost
         verdict = (message.get("content") or "").strip()
         approved = verdict.upper().startswith("APPROVED") or not verdict
         self.on_event("review", "approved" if approved else verdict)
         return None if approved else verdict
+
+    def _count(self, usage):
+        self.tokens["input"] += usage.get("prompt_tokens", 0)
+        self.tokens["cached"] += cached_tokens(usage)
+        self.tokens["output"] += usage.get("completion_tokens", 0)
 
     def _result(self, status, turns, answer):
         self.on_event("end", f"{status} after {turns} turns, total ${self.cost:.4f}")

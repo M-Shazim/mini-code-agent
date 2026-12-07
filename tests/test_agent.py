@@ -194,3 +194,11 @@ def test_chat_answers_are_not_reviewed(tmp_path):
     agent, llm, _ = make_agent(tmp_path, [answer("Python is a language.")])
     agent.send("what is python?")
     assert llm.reviewed == []
+
+
+def test_tokens_are_counted(tmp_path):
+    agent, _, events = make_agent(tmp_path, [answer("hi"), answer("again")])
+    agent.send("a")
+    agent.send("b")
+    assert agent.tokens == {"input": 200, "cached": 0, "output": 40}
+    assert any(k == "turn" and "(0 cached)" in t for k, t in events)

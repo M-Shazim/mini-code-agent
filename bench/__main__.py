@@ -64,16 +64,19 @@ def run_task(task, llm, runs, budget):
     print(output.strip())
     return {"task": task.name, "passed": passed, "total": total, "status": status, "turns": turns,
             "tools": counts["tool"], "app_checks": counts["check"], "review_rounds": counts["review_issues"],
-            "tool_errors": counts["errors"], "cost": round(session.cost, 4), "seconds": seconds}
+            "tool_errors": counts["errors"], "cost": round(session.cost, 4), "seconds": seconds,
+            **{f"tokens_{k}": v for k, v in session.agent.tokens.items()}}
 
 
 def table(rows, title):
     lines = [f"## {title}", "",
-             "| Task | Checks passed | Status | Turns | Tools | Review rounds | Tool errors | Cost $ | Time s |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "| Task | Checks passed | Status | Turns | Tools | Review rounds | Tool errors | Tokens in (cached) | "
+             "Tokens out | Cost $ | Time s |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         lines.append(f"| {r['task']} | {r['passed']}/{r['total']} | {r['status']} | {r['turns']} | {r['tools']} | "
-                     f"{r['review_rounds']} | {r['tool_errors']} | {r['cost']:.4f} | {r['seconds']} |")
+                     f"{r['review_rounds']} | {r['tool_errors']} | {r['tokens_input']:,} ({r['tokens_cached']:,}) | "
+                     f"{r['tokens_output']:,} | {r['cost']:.4f} | {r['seconds']} |")
     passed, total = sum(r["passed"] for r in rows), sum(r["total"] for r in rows)
     solved = sum(r["passed"] == r["total"] for r in rows)
     lines += ["", f"**Tasks fully solved: {solved}/{len(rows)}. Checks passed: {passed}/{total}. "

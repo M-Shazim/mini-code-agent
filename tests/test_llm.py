@@ -129,3 +129,9 @@ def test_price_table_cost(monkeypatch):
                                     {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000})])
     _, _, cost = llm.LLM("k", "freemodel").chat([{"role": "user", "content": "hi"}])
     assert cost == pytest.approx(0.5 + 1.5)
+
+
+def test_cached_tokens_from_either_provider_style():
+    assert llm.cached_tokens({"prompt_cache_hit_tokens": 7}) == 7
+    assert llm.cached_tokens({"prompt_tokens_details": {"cached_tokens": 5}}) == 5
+    assert llm.cached_tokens({"prompt_tokens": 9}) == 0
