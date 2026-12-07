@@ -81,3 +81,12 @@ def test_chats_are_saved_and_reopened(tmp_path, monkeypatch):
 
     delete_chat(chats[0]["id"])
     assert list_chats() == []
+
+
+def test_terminal_question_without_input_denies(monkeypatch):
+    from mini_agent.__main__ import ask_terminal
+
+    def no_input(prompt):
+        raise EOFError
+    monkeypatch.setattr("builtins.input", no_input)
+    assert ask_terminal("read outside?") == "deny"

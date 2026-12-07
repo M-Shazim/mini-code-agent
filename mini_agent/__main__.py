@@ -12,7 +12,11 @@ KEY_VARS = {"deepseek": "DEEPSEEK_API_KEY", "openrouter": "OPENROUTER_API_KEY", 
 
 
 def ask_terminal(question):
-    answer = input(f"\n{question}\n[o]nce / [a]ll for this run / [d]eny: ").strip().lower()
+    try:
+        answer = input(f"\n{question}\n[o]nce / [a]ll for this run / [d]eny: ").strip().lower()
+    except EOFError:  # nobody at the terminal (script, CI): the safe answer is no
+        print("deny (no input)")
+        return "deny"
     return {"o": "once", "a": "run"}.get(answer[:1], "deny")
 
 
