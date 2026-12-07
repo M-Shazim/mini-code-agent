@@ -18,6 +18,7 @@ REVIEW_CHARS = 80_000  # most file text the reviewer is shown (about 20K tokens)
 COMPACT_AT = 60_000
 KEEP_RECENT = 12   # newest messages are never shrunk
 BIG = 1_500        # characters; shorter tool results and arguments are left alone
+WARN_AT = 0.7      # share of the budget at which the agent is told to wrap up
 
 REVIEWER = """You review the work of a coding agent. You did not write it, so look at it with fresh eyes.
 You get the user's request, the agent's task list, the files it changed and its final answer.
@@ -47,6 +48,7 @@ class Agent:
         self.compact_at = COMPACT_AT
         self.last_prompt = 0     # prompt tokens of the latest call
         self.compacted_upto = 1  # messages before this index are already shrunk
+        self.warned = False      # the budget note is sent once per session
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
         self.review = review  # a second model call checks the work before it counts as done
@@ -71,6 +73,13 @@ class Agent:
 
             if self.last_prompt > self.compact_at:
                 self._compact()
+            if not self.warned and self.cost >= WARN_AT * self.cost_limit and messages[-1]["role"] == "tool":
+                self.warned = True
+                self.on_event("check", f"budget note sent: ${self.cost:.2f} of ${self.cost_limit:.2f} used")
+                messages.append({"role": "user", "content": (
+                    f"[budget note from the app] You have used ${self.cost:.2f} of the ${self.cost_limit:.2f} "
+                    "budget. Finish the most important open tasks now, drop or shorten the rest (say which), "
+                    "update your memory notes, then give your final answer.")})
             message, usage, cost = self.llm.chat(messages, TOOL_SPECS)
             self.last_prompt = usage.get("prompt_tokens", 0)
             self._count(usage)

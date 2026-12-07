@@ -222,3 +222,12 @@ def test_old_bulky_steps_are_compacted(tmp_path):
     assert (tmp_path / "out" / "f0.py").read_text() == big  # files on disk are untouched
     compactions = [t for k, t in events if k == "check" and t.startswith("compacted")]
     assert 1 <= len(compactions) <= 2  # done in batches, not on every call
+
+
+def test_budget_note_once_at_seventy_percent(tmp_path):
+    replies = [tool_reply(call("list_files", {"path": "."})) for _ in range(4)] + [answer("wrapped up")]
+    agent, llm, events = make_agent(tmp_path, replies)
+    agent.cost_limit = 0.05  # each fake call costs 0.01: the note comes after the 4th call (0.04 >= 0.035)
+    agent.send("go")
+    notes = [m for m in llm.seen[-1] if m["role"] == "user" and m["content"].startswith("[budget note")]
+    assert len(notes) == 1 and "$0.04 of the $0.05" in notes[0]["content"]
