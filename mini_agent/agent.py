@@ -1,0 +1,77 @@
+"""The agent loop: ask the model, run the tools it picks, repeat until it stops calling tools."""
+import json
+
+from mini_agent.tools import TOOL_SPECS
+
+COST_LIMIT = 1.00  # USD, hard limit for one run
+MAX_TURNS = 60
+
+
+class Agent:
+    def __init__(self, llm, tools, cost_limit=COST_LIMIT, max_turns=MAX_TURNS, on_event=None):
+        self.llm = llm
+        self.tools = tools
+        self.cost_limit = cost_limit
+        self.max_turns = max_turns
+        self.on_event = on_event or (lambda kind, text: print(f"[{kind}] {text}"))
+        self.cost = 0.0
+        self.biggest_call = 0.0  # most expensive single call so far, used to look ahead
+        self.stop_requested = False  # set from the GUI's Stop button
+
+    def run(self, system_prompt, task):
+        """Returns a dict: status ('done', 'budget', 'max_turns', 'stopped'), turns, cost, answer."""
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": task}]
+        for turn in range(1, self.max_turns + 1):
+            if self.stop_requested:
+                return self._result("stopped", turn - 1, "stopped by user")
+            # stop before a call that could push us over the limit
+            if self.cost + self.biggest_call > self.cost_limit:
+                return self._result("budget", turn - 1,
+                                    f"stopped at ${self.cost:.4f}: the next call could pass ${self.cost_limit:.2f}")
+
+            message, usage, cost = self.llm.chat(messages, TOOL_SPECS)
+            self.cost += cost
+            self.biggest_call = max(self.biggest_call, cost)
+            messages.append(message)
+            self.on_event("turn", f"{turn}: in {usage.get('prompt_tokens', '?')} / out "
+                                  f"{usage.get('completion_tokens', '?')} tokens, ${cost:.4f} (total ${self.cost:.4f})")
+            if message.get("content"):
+                self.on_event("assistant", message["content"])
+
+            calls = message.get("tool_calls") or []
+            if not calls:  # no tool calls means the model thinks it is finished
+                return self._result("done", turn, message.get("content", ""))
+
+            for call in calls:
+                name = call["function"]["name"]
+                result = self._run_tool(name, call["function"].get("arguments") or "{}")
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+
+        return self._result("max_turns", self.max_turns, f"stopped after {self.max_turns} turns")
+
+    def _run_tool(self, name, raw_args):
+        try:
+            args = json.loads(raw_args)
+            if not isinstance(args, dict):
+                raise ValueError("arguments must be a JSON object")
+        except ValueError as e:
+            result = f"Error: could not read the tool arguments as JSON ({e})"
+        else:
+            self.on_event("tool", f"{name} {_short(args)}")
+            result = self.tools.run(name, args)
+        if result.startswith("Error"):
+            self.on_event("error", result[:300])
+        return result
+
+    def _result(self, status, turns, answer):
+        self.on_event("end", f"{status} after {turns} turns, total ${self.cost:.4f}")
+        return {"status": status, "turns": turns, "cost": round(self.cost, 6), "answer": answer}
+
+
+def _short(args):
+    """One-line view of tool arguments for the log (file contents are shortened)."""
+    parts = []
+    for k, v in args.items():
+        v = str(v)
+        parts.append(f"{k}={v[:60] + '...' if len(v) > 60 else v}".replace("\n", " "))
+    return " ".join(parts)
