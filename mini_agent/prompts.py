@@ -60,11 +60,27 @@ code, and fix anything missing.
 """
 
 
-def system_prompt(root, sandbox_mode):
+MEMORY_RULES = """
+## Memory
+Your notes from earlier sessions in this workspace are kept in {path} and shown below. Use them as the
+reference for what was done, decided and left open.
+- If they show unfinished work, continue from there: check the files that exist, do not start over.
+- Keep the notes current with write_file or edit_file: after each milestone and before your final answer,
+  record what is done, what is next, decisions (with the reason) and known problems. Keep it a short list
+  (under 60 lines); update entries instead of adding repeats.
+
+<memory>
+{memory}
+</memory>
+"""
+
+
+def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md"):
     text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
         text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
-    return text
+    return text + MEMORY_RULES.format(path=memory_path,
+                                      memory=memory.strip() or "(empty: first session in this workspace)")
 
 
 def build_task(spec, user_text=""):

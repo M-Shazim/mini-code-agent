@@ -23,6 +23,23 @@ MODELS = {
 }
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
 LOG_DIR = ".mini_agent"  # session logs inside the workspace
+MEMORY = f"{LOG_DIR}/memory.md"  # the agent's notes about this workspace, read at the start of every chat
+MEMORY_LIMIT = 12_000  # characters shown to the model; the newest part is kept
+
+
+def read_memory(workspace):
+    try:
+        text = (Path(workspace) / MEMORY).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    return text if len(text) <= MEMORY_LIMIT else "...(older notes cut)\n" + text[-MEMORY_LIMIT:]
+
+
+def add_memory(workspace, note):
+    path = Path(workspace) / MEMORY
+    path.parent.mkdir(exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(f"\n- {time.strftime('%Y-%m-%d %H:%M')} (app note): {note}\n")
 
 
 def chats_dir():
@@ -71,7 +88,7 @@ class Session:
         self.title = ""
         self.events = []  # (kind, text) shown in the chat, saved so the chat can be reopened
         self.tools = Tools(self.workspace, ask=ask)
-        self.agent = Agent(llm, self.tools, system_prompt(self.workspace, sandbox.mode()),
+        self.agent = Agent(llm, self.tools, self._system_prompt(),
                            cost_limit=cost_limit, on_event=self._event)
         log_dir = self.workspace / LOG_DIR
         log_dir.mkdir(exist_ok=True)
@@ -87,6 +104,7 @@ class Session:
         session.title = data["title"]
         session.events = [tuple(e) for e in data["events"]]
         session.agent.messages = data["messages"]
+        session.agent.messages[0] = {"role": "system", "content": session._system_prompt()}  # current memory
         session.agent.cost = data["cost"]
         session.on_event = on_event
         return session
@@ -133,16 +151,27 @@ class Session:
             self.title = (text.strip() or "Build from architecture docs").splitlines()[0][:60]
         self._event("user", json.dumps({"text": text, "files": attachments}))
         started = time.time()
+        self.agent.messages[0] = {"role": "system", "content": self._system_prompt()}
         try:
             result = self.agent.send(message)
+        except Exception as e:
+            add_memory(self.workspace, f"the last run stopped with an error: {str(e)[:300]}. "
+                                       "Continue from the notes and the files.")
+            raise
         finally:
             self.save()  # keep the chat even if the model call failed
             shutil.rmtree(self.workspace / ".tmp", ignore_errors=True)  # temp files from commands
         result["seconds"] = round(time.time() - started)
+        if result["status"] != "done":
+            add_memory(self.workspace, f"the last run stopped early ({result['status']}) after {result['turns']} "
+                                       "steps. Continue from the notes and the files.")
         self._event("done", json.dumps({k: result[k] for k in ("status", "turns", "seconds")}
                                        | {"cost": self.agent.cost}))
         self.save()
         return result
+
+    def _system_prompt(self):
+        return system_prompt(self.workspace, sandbox.mode(), read_memory(self.workspace), MEMORY)
 
     def _event(self, kind, text):
         with open(self.log_path, "a", encoding="utf-8") as log:

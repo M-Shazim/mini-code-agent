@@ -107,3 +107,21 @@ def test_temp_folder_is_removed_after_a_message(tmp_path):
     (ws / ".tmp" / "junk.txt").write_text("x")
     session.send("hi")
     assert not (ws / ".tmp").exists()
+
+
+def test_memory_is_shown_and_stops_are_noted(tmp_path):
+    from mini_agent.runner import MEMORY, read_memory
+    ws = tmp_path / "ws"
+    (ws / ".mini_agent").mkdir(parents=True)
+    (ws / MEMORY).write_text("- done: models.py\n- next: the UI\n")
+    llm = fake([answer("ok")])
+    session = Session(ws, llm)
+    session.agent.max_turns = 0  # make the run stop early
+    session.send("continue")
+    assert "stopped early (max_turns)" in read_memory(ws)
+
+    llm2 = fake([answer("continuing")])
+    reopened = Session.load(session.chat_id, llm2)
+    reopened.send("go on")
+    system = llm2.seen[0][0]["content"]
+    assert "- next: the UI" in system and "stopped early" in system  # the reopened chat sees the new notes
