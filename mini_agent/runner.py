@@ -9,6 +9,22 @@ from mini_agent.docs_to_json import build_spec
 from mini_agent.prompts import system_prompt, task_prompt
 from mini_agent.tools import Tools
 
+MODELS = ["deepseek-v4-pro", "deepseek-flash"]
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
+
+
+def check_inputs(key, doc, view, out):
+    """Returns a list of problems; empty means ready to run."""
+    problems = []
+    if not key.strip():
+        problems.append("Enter your DeepSeek API key.")
+    for label, path in (("architecture documentation", doc), ("architecture view", view)):
+        if not path or not Path(path).is_file():
+            problems.append(f"Choose the {label} file.")
+    if not out:
+        problems.append("Choose an output folder.")
+    return problems
+
 
 def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00, stop=None):
     out = Path(out_dir).resolve()

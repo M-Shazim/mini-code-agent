@@ -20,6 +20,7 @@ SYSTEM_PROMPT = """You are a coding agent. You build a complete, working Python 
   Windows without installing anything. Do not build a web app, server or microservices.
 - Keep the logic (models, rules, scoring, storage) separate from the tkinter UI so it can be tested.
 - Tests must never open a window: no tkinter in tests, test the logic only.
+- Never start the GUI yourself (there is no screen); to check it, import the modules instead.
 - If you store data, use json or sqlite3 from the standard library, in a file inside the project.
 - Code comments: short and only where useful.
 - You have a limited budget: do not re-read files you just wrote, do not list files again and again,

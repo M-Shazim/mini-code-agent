@@ -6,7 +6,6 @@ Rules:
 - commands run inside the output folder, only python/pytest, with a timeout
 """
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -21,7 +20,6 @@ MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
 MAX_LIST = 500           # entries returned by list_files
 COMMAND_TIMEOUT = 120    # seconds
 SKIP_DIRS = {".git", ".tmp", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
-SHELL_TRICKS = re.compile(r"[;&|<>`$]")  # no chaining, pipes, redirects or substitution
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
 TOOL_SPECS = [
@@ -83,7 +81,7 @@ TOOL_SPECS = [
             "name": "run_command",
             "description": "Run a python or pytest command inside the output folder, e.g. "
                            "'pytest -q' or 'python -m space_fractions --selftest'. "
-                           "No pipes, redirects or '&&'. Returns exit code and output.",
+                           "One command, no shell features (pipes, &&, redirects). Returns exit code and output.",
             "parameters": {
                 "type": "object",
                 "properties": {"command": {"type": "string"}},
@@ -191,8 +189,7 @@ class Tools:
         return f"edited {path}"
 
     def run_command(self, command):
-        if SHELL_TRICKS.search(command):
-            raise ToolError("pipes, redirects, '&&', ';' and '$' are not allowed; run one command at a time")
+        # no shell is used: ; && | > are passed to python as plain text and do nothing
         try:
             args = shlex.split(command)
         except ValueError as e:

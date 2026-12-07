@@ -63,8 +63,12 @@ def test_run_command(tmp_path):
     t.run("write_file", {"path": "hello.py", "content": "print('hi')\n"})
     assert t.run("run_command", {"command": "python hello.py"}) == "exit code 0\nhi"
     assert "only python and pytest" in t.run("run_command", {"command": "rm -rf ."})
-    assert "not allowed" in t.run("run_command", {"command": "python hello.py && rm -rf ."})
-    assert "not allowed" in t.run("run_command", {"command": "python hello.py > ../x"})
+    # no shell: these are just extra arguments for hello.py, nothing is chained or redirected
+    assert t.run("run_command", {"command": "python hello.py && rm -rf ."}) == "exit code 0\nhi"
+    assert t.run("run_command", {"command": "python hello.py > ../x"}) == "exit code 0\nhi"
+    assert (out / "hello.py").exists() and not (tmp_path / "x").exists()
+    # python code with ; and quotes works
+    assert t.run("run_command", {"command": "python -c \"import os; print('a;b')\""}) == "exit code 0\na;b"
 
 
 def test_pytest_runs_in_output_folder(tmp_path):

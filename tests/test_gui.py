@@ -5,7 +5,7 @@ import pytest
 
 tk = pytest.importorskip("tkinter")  # linux needs the python3-tk package
 
-from mini_agent.gui import check_inputs  # noqa: E402
+from mini_agent.runner import check_inputs  # noqa: E402
 
 
 def test_check_inputs(tmp_path):

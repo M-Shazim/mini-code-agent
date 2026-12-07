@@ -1,4 +1,5 @@
 """python -m mini_agent             -> desktop window (also what the .exe does on double-click)
+python -m mini_agent --tui           -> terminal UI
 python -m mini_agent DOC VIEW -o OUT -> command line run"""
 import argparse
 import os
@@ -20,6 +21,10 @@ def main():
         from mini_agent import gui
         load_env()
         return gui.main()
+    if sys.argv[1:] == ["--tui"]:
+        from mini_agent import tui
+        load_env()
+        return tui.main()
     p = argparse.ArgumentParser(prog="python -m mini_agent")
     p.add_argument("doc")
     p.add_argument("view")

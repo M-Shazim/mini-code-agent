@@ -13,10 +13,8 @@ from tkinter import filedialog, font, messagebox, ttk
 from mini_agent import sandbox
 from mini_agent.agent import COST_LIMIT
 from mini_agent.llm import LLM, LLMError
-from mini_agent.runner import run_job
+from mini_agent.runner import EXAMPLES, MODELS, check_inputs, run_job
 
-MODELS = ["deepseek-v4-pro", "deepseek-flash"]
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "space_fractions"
 
 # colours
 BG, PANEL, FIELD, BORDER = "#0f1115", "#171a21", "#1f232c", "#2a2f3a"
@@ -29,19 +27,6 @@ FEED = {
     "output": ("›", MUTED), "error": ("✗", RED), "end": ("■", GREEN), "summary": ("✓", GREEN),
 }
 TESTS = re.compile(r"(\d+) (passed|failed|error)")
-
-
-def check_inputs(key, doc, view, out):
-    """Returns a list of problems; empty means ready to run."""
-    problems = []
-    if not key.strip():
-        problems.append("Enter your DeepSeek API key.")
-    for label, path in (("architecture documentation", doc), ("architecture view", view)):
-        if not path or not Path(path).is_file():
-            problems.append(f"Choose the {label} file.")
-    if not out:
-        problems.append("Choose an output folder.")
-    return problems
 
 
 def pick_font(*names):
