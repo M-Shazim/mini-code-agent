@@ -227,7 +227,7 @@ def test_task_list_is_saved_and_checked(tmp_path):
     assert [t["title"] for t in tools.open_tasks()] == ["Score screen"]
     # bad input is explained, not saved
     assert "reason" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "dropped"}]})
-    assert "use one of" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "finished"}]})
+    assert "use one of" in tools.run("update_tasks", {"tasks": [{"title": "X", "status": "someday"}]})
     assert len(tools.read_tasks()) == 3
 
 
