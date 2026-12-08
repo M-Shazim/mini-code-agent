@@ -105,11 +105,15 @@ def _text_of(w):
 
 def describe(root):
     """One line per visible widget: indent, class, text, position and size."""
-    lines = []
+    lines, cut_off = [], []
 
     def walk(w, depth):
         if not w.winfo_ismapped():
-            return  # hidden (never packed, pack_forget, withdrawn): the user does not see it or its children
+            # placed by pack/grid inside a visible parent but not shown: the window has no room left for it
+            if w.winfo_manager() and w.master is not None and w.master.winfo_ismapped():
+                text = _text_of(w) or " ".join(_text_of(c) for c in w.winfo_children() if _text_of(c))
+                cut_off.append(f"{w.winfo_class()}{' ' + repr(text[:80]) if text else ''}")
+            return  # hidden (never placed, pack_forget, withdrawn): the user does not see it or its children
         title = f" title={w.title()!r}" if hasattr(w, "title") and w.winfo_toplevel() is w else ""
         text = _text_of(w)
         lines.append(f"{'  ' * depth}{w.winfo_class()}{title}{' ' + repr(text) if text else ''} "
@@ -120,6 +124,9 @@ def describe(root):
     walk(root, 0)
     if len(lines) > PROBE_LINES:
         lines = lines[:PROBE_LINES] + [f"... {len(lines) - PROBE_LINES} more widgets"]
+    if cut_off:
+        lines.append(f"NOT SHOWN, no room in the {root.winfo_width()}x{root.winfo_height()} window "
+                     f"(packed/gridded but cut off): " + "; ".join(cut_off[:10]))
     return "\n".join(lines) or "(nothing visible: the main window is hidden or empty)"
 
 

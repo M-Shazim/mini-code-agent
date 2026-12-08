@@ -269,3 +269,17 @@ def test_search_outside_the_workspace_after_permission(tmp_path):
     (tmp_path / "other" / "notes.md").write_text("find me\n")
     tools, out, _ = make(tmp_path, "run")
     assert tools.run("search", {"pattern": "find", "path": str(tmp_path / "other")}).endswith("notes.md:1: find me")
+
+
+@pytest.mark.skipif(sys.platform != "win32" and not os.environ.get("DISPLAY"), reason="needs a display")
+def test_inspect_gui_reports_widgets_cut_off_by_a_small_window(tmp_path):
+    tools, out, _ = make(tmp_path, "run")
+    (out / "app.py").write_text(
+        "import tkinter as tk\n"
+        "root = tk.Tk(); root.geometry('200x80'); root.resizable(False, False)\n"
+        "for i in range(8):\n"
+        "    tk.Label(root, text=f'Line {i}').pack()\n"
+        "tk.Button(root, text='Start').pack()\n"
+        "root.mainloop()\n")
+    result = tools.run("run_command", {"command": "python app.py", "inspect_gui": True})
+    assert "NOT SHOWN" in result and "Button 'Start'" in result.split("NOT SHOWN")[1]
