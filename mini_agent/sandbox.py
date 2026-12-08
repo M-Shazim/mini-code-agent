@@ -222,8 +222,8 @@ def _windows_low(args, cwd, timeout, env):
 
         if k32.WaitForSingleObject(pi.hProcess, int(timeout * 1000)) != 0:  # not WAIT_OBJECT_0
             k32.TerminateJobObject(job, 1)
-            reader.join(5)
-            raise subprocess.TimeoutExpired(args, timeout)
+            reader.join(5)  # the pipe closes once the job's processes are gone
+            raise subprocess.TimeoutExpired(args, timeout, output=b"".join(chunks).decode("utf-8", "replace"))
         reader.join(5)
         code = W.DWORD()
         k32.GetExitCodeProcess(pi.hProcess, ctypes.byref(code))

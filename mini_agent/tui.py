@@ -257,8 +257,9 @@ class AgentTUI(App):
         name, _, arg = text.partition(" ")
         arg = arg.strip()
         if name == "/add":
-            for p in shlex.split(arg):
-                self.attach(p)
+            # Windows paths use \ which posix splitting would treat as escapes
+            for p in shlex.split(arg, posix=os.name != "nt"):
+                self.attach(p.strip('"'))
         elif name == "/workspace" and arg and not self.busy:
             self.workspace = str(Path(arg).expanduser().resolve())
             self.action_new_chat()
