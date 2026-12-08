@@ -231,3 +231,20 @@ def test_budget_note_once_at_seventy_percent(tmp_path):
     agent.send("go")
     notes = [m for m in llm.seen[-1] if m["role"] == "user" and m["content"].startswith("[budget note")]
     assert len(notes) == 1 and "$0.04 of the $0.05" in notes[0]["content"]
+
+
+def test_claim_check_skips_usage_lines_and_matches_by_script(tmp_path):
+    from mini_agent.agent import _commands_in, _run_keys
+    text = ("Run `python app.py --level <n>` or `python count.py FILE`. Setup: `python -m pip install -r "
+            "requirements.txt`. Then `python count.py notes.txt` and `pytest -q`.")
+    assert _commands_in(text) == ["python count.py notes.txt", "pytest -q"]
+    assert _run_keys("python count.py other.txt") == {"python count.py"}
+    assert _run_keys("cd . && pytest -q tests | tail -3") == {"python -m pytest"}
+
+    agent, _, events = make_agent(tmp_path, [
+        tool_reply(call("write_file", {"path": "count.py", "content": "import sys\nprint(open(sys.argv[1]).read())\n"})),
+        tool_reply(call("run_command", {"command": "python count.py count.py"})),
+        answer("Use `python count.py FILE`, e.g. `python count.py notes.txt`."),  # notes.txt does not exist
+    ])
+    assert agent.send("make count.py")["status"] == "done"
+    assert not any(k == "check" for k, _ in events)  # count.py was run, so nothing is re-checked

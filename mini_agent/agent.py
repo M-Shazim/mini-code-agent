@@ -19,6 +19,9 @@ COMPACT_AT = 60_000
 KEEP_RECENT = 12   # newest messages are never shrunk
 BIG = 1_500        # characters; shorter tool results and arguments are left alone
 WARN_AT = 0.7      # share of the budget at which the agent is told to wrap up
+# output that means the sandbox stopped a claimed command, not a bug in the agent's code
+NOT_CHECKABLE = ("blocked by agent guard", "Temporary failure in name resolution", "Network is unreachable",
+                 "No module named pip")
 
 REVIEWER = """You review the work of a coding agent. You did not write it, so look at it with fresh eyes.
 You get the user's request, the agent's task list, the files it changed and its final answer.
@@ -120,7 +123,7 @@ class Agent:
                 name = call["function"]["name"]
                 raw = call["function"].get("arguments") or "{}"
                 if name == "run_command":
-                    ran.add(_command_of(raw))
+                    ran.update(_run_keys(_command_of(raw)))
                 if name in ("write_file", "edit_file"):
                     path = _arg(raw, "path")
                     if path and path not in changed:
@@ -154,13 +157,13 @@ class Agent:
         Returns [(command, output)] for the ones that failed."""
         failures, checked = [], 0
         for command in _commands_in(answer):
-            if " ".join(command.split()) in ran:
-                continue
-            checked += 1
+            if _run_keys(command) <= ran:
+                continue  # the agent ran this script or module itself (maybe with other arguments)
             result = self.tools.run("run_command", {"command": command, "timeout": 15})
-            if result.startswith("Error: user denied"):
-                continue  # the user said no: nothing to learn
-            if not (re.match(r"(\(note:[^\n]*\n)?exit code 0\b", result) or "still running after" in result):
+            if result.startswith("Error: user denied") or any(s in result for s in NOT_CHECKABLE):
+                continue  # nothing to learn: the user said no, or the sandbox (not the code) stopped it
+            checked += 1
+            if not (result.startswith("exit code 0") or result.startswith("still running after")):
                 failures.append((command, result[-1200:]))
         if checked:
             self.on_event("check", f"checked {checked} command(s) from the answer that were not run: "
@@ -238,16 +241,40 @@ def _command_of(raw_args):
 
 
 def _commands_in(text, limit=4):
-    """python/pytest commands quoted in an answer: `inline code` and lines of code blocks."""
+    """python/pytest commands quoted in an answer (`inline code` and lines of code blocks) that can be run
+    as written: usage lines with placeholders (FILE, <n>, [options]) and pip/venv setup are skipped."""
     found = re.findall(r"`([^`\n]+)`", text)
     for block in re.findall(r"```[^\n]*\n(.*?)```", text, re.S):
         found += block.splitlines()
     commands = []
     for line in found:
         line = line.split(" #", 1)[0].strip().lstrip("$ ").strip()
-        if re.match(r"(python3?|py|pytest)(\s|$)", line) and line not in commands:
-            commands.append(line)
+        if not re.match(r"(python3?|py|pytest)(\s|$)", line) or line in commands:
+            continue
+        words = line.split()[1:]
+        if any(re.search(r"<[^>]*>|\[[^\]]*\]|\.\.\.", w) or re.fullmatch(r"[A-Z][A-Z0-9_]+", w) for w in words):
+            continue  # a usage pattern, not a command
+        if re.search(r"-m\s+(pip|venv)\b|\binstall\b", line):
+            continue  # setup that needs the network, which the sandbox does not have
+        commands.append(line)
     return commands[:limit]
+
+
+def _run_keys(command):
+    """What a command runs, without its arguments: {'python game.py'}, {'python -m pytest'}.
+    A chained command (a && b | c) gives one key per python part."""
+    keys = set()
+    for part in re.split(r"&&|\|\||[;|]", command):
+        words = part.split()
+        while words and (words[0] == "cd" or "=" in words[0]):  # skip "cd x" and VAR=value prefixes
+            words = words[2:] if words[0] == "cd" else words[1:]
+        if not words or not re.fullmatch(r"python3?|py|pytest", words[0]):
+            continue
+        words = ["python", "-m", "pytest"] + words[1:] if words[0] == "pytest" else ["python"] + words[1:]
+        while len(words) > 1 and words[1].startswith("-") and words[1] not in ("-m", "-c"):
+            del words[1]  # python options like -u
+        keys.add(" ".join(words[:3] if len(words) > 1 and words[1] in ("-m", "-c") else words[:2]))
+    return keys
 
 
 def _shrink_args(raw_args):
@@ -286,5 +313,6 @@ def _open_tasks_message(open_tasks):
 def _claims_message(failures):
     parts = [f"`{command}` gave:\n{output}" for command, output in failures]
     return ("[automatic check by the app] Your answer tells the user to run commands you did not run for this "
-            "request, so I ran them and they failed:\n\n" + "\n\n".join(parts) +
-            "\n\nFix the cause (or correct the answer if the command is wrong), check it, then answer again.")
+            "request, so I ran them as written and they failed:\n\n" + "\n\n".join(parts) +
+            "\n\nIf the command is a real instruction, fix the cause and check it. If it is only an example of "
+            "the usage, write it as one (for example with <placeholders>). Then answer again.")
