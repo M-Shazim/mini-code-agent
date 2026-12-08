@@ -292,3 +292,15 @@ def test_task_habits_from_other_tools_are_understood(tmp_path):
     tools.run("update_tasks", {"tasks": [{"id": 1, "status": "completed"}]})  # an update sent as tasks
     tools.run("update_tasks", {"updates": [{"index": "2", "status": "cancelled", "note": "not needed"}]})
     assert [(t["title"], t["status"]) for t in tools.read_tasks()] == [("A", "done"), ("B", "dropped")]
+
+
+def test_frozen_app_runs_code_with_its_console_twin(tmp_path, monkeypatch):
+    from mini_agent import tools as tools_module
+    app = tmp_path / "MiniAgent.exe"
+    twin = tmp_path / "MiniAgentPython.exe"
+    app.write_text("")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(app))
+    assert tools_module.python_exe() == str(app)  # no twin: fall back to the app itself
+    twin.write_text("")
+    assert tools_module.python_exe() == str(twin)

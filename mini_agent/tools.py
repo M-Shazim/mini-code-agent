@@ -212,6 +212,16 @@ def truncate(text, limit=MAX_OUTPUT):
     return f"{text[:half]}\n\n[... {len(text) - 2 * half} chars cut ...]\n\n{text[-half:]}"
 
 
+def python_exe():
+    """The Python that runs the agent's code. The frozen app ships a console twin for this
+    (MiniAgentPython), since a windowed .exe gets no stdout/stderr on Windows."""
+    if getattr(sys, "frozen", False):
+        twin = Path(sys.executable).with_name("MiniAgentPython" + Path(sys.executable).suffix)
+        if twin.is_file():
+            return str(twin)
+    return sys.executable
+
+
 def write_shims(root):
     """python, python3, py and pytest on PATH for programs the agent's code starts (a test running the CLI
     it tests), so they use our Python with the guard. From source a sitecustomize.py installs the guard;
@@ -219,7 +229,7 @@ def write_shims(root):
     bin_dir = Path(root) / BIN_DIR
     bin_dir.mkdir(parents=True, exist_ok=True)
     frozen = getattr(sys, "frozen", False)
-    python = [sys.executable, "--python"] if frozen else [sys.executable]
+    python = [python_exe(), "--python"] if frozen else [python_exe()]
     if not frozen:
         (bin_dir / "sitecustomize.py").write_text(
             "import importlib.util, os\n"
@@ -460,7 +470,7 @@ class Tools:
             env["MINI_AGENT_GUI_PROBE"] = json.dumps({"clicks": [str(c) for c in (click or [])]})
         limit = max(1, min(int(timeout or COMMAND_TIMEOUT), COMMAND_TIMEOUT))
         try:
-            code, output = sandbox.run([sys.executable] + args, self.root, limit, env)
+            code, output = sandbox.run([python_exe()] + args, self.root, limit, env)
         except subprocess.TimeoutExpired as e:
             so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
                              for x in (e.stdout, e.stderr) if x)
