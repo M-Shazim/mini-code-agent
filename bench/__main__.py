@@ -99,7 +99,7 @@ def main():
     llm = LLM(key, args.provider, args.model)
     names = args.tasks.split(",") if args.tasks else sorted(t.name for t in TASKS.iterdir() if t.is_dir())
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    label = f"{stamp}-{args.provider}-{llm.model.replace('/', '_')}"
+    label = f"{stamp}-{args.provider}-{re.sub(r'[^A-Za-z0-9._-]', '_', llm.model)}"  # a file name on every OS
     runs = BENCH / "runs" / label
     runs.mkdir(parents=True)
     os.environ["MINI_AGENT_HOME"] = str(BENCH / "runs" / ".home")
