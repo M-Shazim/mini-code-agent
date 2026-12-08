@@ -23,6 +23,7 @@ PATH_EVENTS = {"os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate", "
 TWO_PATH_EVENTS = {"os.rename", "os.symlink", "os.link", "shutil.copyfile", "shutil.move"}
 BLOCKED = {"socket.connect", "socket.sendto", "os.system", "os.exec", "os.spawn", "os.startfile"}
 PYTHON_NAMES = {"python", "python3", "py", "pytest"}
+NULL_DEVICES = {os.devnull.lower(), "/dev/null", "nul", "nul:", "\\\\.\\nul", "\\\\?\\nul"}
 # python options without / with a value; accepted and ignored in --python mode
 FLAGS = {"-u", "-B", "-q", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-d", "-v", "-x"}
 FLAGS_WITH_VALUE = {"-W", "-X"}
@@ -34,7 +35,9 @@ def make_hook(root):
     root = os.path.realpath(root)
 
     def inside(path):
-        if isinstance(path, int) or path == os.devnull:  # open fd / null device
+        if isinstance(path, int):  # an already open file descriptor
+            return True
+        if os.fsdecode(path).lower() in NULL_DEVICES:  # writing to it changes nothing
             return True
         p = os.path.realpath(os.fsdecode(path))
         return p == root or p.startswith(root + os.sep)

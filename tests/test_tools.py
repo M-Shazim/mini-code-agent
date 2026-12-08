@@ -304,3 +304,12 @@ def test_frozen_app_runs_code_with_its_console_twin(tmp_path, monkeypatch):
     assert tools_module.python_exe() == str(app)  # no twin: fall back to the app itself
     twin.write_text("")
     assert tools_module.python_exe() == str(twin)
+
+
+def test_guard_allows_every_spelling_of_the_null_device(tmp_path):
+    from mini_agent.guard import make_hook
+    hook = make_hook(str(tmp_path))
+    for path in ("/dev/null", "nul", "NUL", "\\\\.\\nul", "\\\\?\\NUL"):  # pytest's log file on Windows: \\.\nul
+        hook("open", (path, "a", 0))
+    with pytest.raises(PermissionError):
+        hook("open", (str(tmp_path.parent / "x.txt"), "w", 0))
