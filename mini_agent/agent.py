@@ -13,6 +13,7 @@ MAX_TURNS = 60     # model calls per user message
 CLAIM_CHECKS = 2   # times per message the app may send the agent back to fix a command it claimed works
 TASK_CHECKS = 2    # times per message the app may send the agent back because tasks are still open
 REVIEW_CHARS = 80_000  # most file text the reviewer is shown (about 20K tokens)
+REVIEW_OUTPUT = 1_500  # characters of each command output the reviewer sees
 # Compaction: when a call's prompt passes COMPACT_AT tokens, old bulky parts of the conversation are shrunk
 # in one batch. Done rarely, because DeepSeek's cheap cache only covers an unchanged start of the conversation.
 COMPACT_AT = 60_000
@@ -25,9 +26,10 @@ NOT_CHECKABLE = ("blocked by agent guard", "Temporary failure in name resolution
                  "No module named pip")
 
 REVIEWER = """You review the work of a coding agent. You did not write it, so look at it with fresh eyes.
-You get the user's request, the agent's task list, the files it changed and its final answer.
+You get the user's request, the agent's task list, the files in the project, the files it changed, the
+last commands it ran with their output, and its final answer.
 
-Find real problems only:
+Find real problems only, within what the request asks for:
 - requirements from the request that are missing or only half done,
 - things the final answer or README claims that the code does not do,
 - bugs a user would hit (crashes, wrong results, screens or states that never change, data that is not saved),
@@ -35,7 +37,9 @@ Find real problems only:
 
 Reply with the single word APPROVED if there is nothing important to fix. Otherwise reply with at most
 8 numbered issues, most important first. Each issue: the file, what is wrong, and what to change.
-Do not praise, do not repeat the request, do not suggest optional extras."""
+Do not praise, do not repeat the request, do not suggest optional extras, and do not invent inputs or
+edge cases the request does not mention. Trust command output you are shown; do not ask for checks that
+already passed."""
 
 
 class Agent:
@@ -63,6 +67,7 @@ class Agent:
         messages = self.messages
         messages.append({"role": "user", "content": text})
         ran = set()  # commands the agent really ran for this message
+        outputs = []  # (command, end of its output) for the reviewer
         checks_left = CLAIM_CHECKS
         task_checks_left = TASK_CHECKS
         reviews_left = 1 if self.review else 0
@@ -120,7 +125,7 @@ class Agent:
                     continue
                 if reviews_left and changed:
                     reviews_left -= 1
-                    issues = self._review(text, changed, message.get("content") or "")
+                    issues = self._review(text, changed, message.get("content") or "", outputs[-4:])
                     if issues:
                         messages.append({"role": "user", "content": _review_message(issues)})
                         continue
@@ -137,6 +142,8 @@ class Agent:
                     if path and path not in changed:
                         changed.append(path)
                 result = self._run_tool(name, raw)
+                if name == "run_command":
+                    outputs.append((_command_of(raw), result[-REVIEW_OUTPUT:]))
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
         return self._result("max_turns", self.max_turns, _with_last(f"stopped after {self.max_turns} turns", last_text))
@@ -178,7 +185,7 @@ class Agent:
                                    + (f"{len(failures)} failed" if failures else "all fine"))
         return failures
 
-    def _review(self, request, changed, answer):
+    def _review(self, request, changed, answer, outputs=()):
         """One model call with a fresh context. Returns the issues as text, or None if approved."""
         files, used = [], 0
         for path in changed:
@@ -191,8 +198,10 @@ class Agent:
             used += len(content)
             files.append(f"--- {path}\n{content}")
         tasks = render_tasks(self.tools.read_tasks()) or "(no task list)"
-        prompt = (f"## Request\n{request}\n\n## Task list\n{tasks}\n\n## Files it changed\n" + "\n\n".join(files)
-                  + f"\n\n## Its final answer\n{answer}")
+        runs = "\n\n".join(f"$ {command}\n{output}" for command, output in outputs) or "(none)"
+        prompt = (f"## Request\n{request}\n\n## Task list\n{tasks}\n\n## Files in the project\n"
+                  f"{self.tools.run('list_files', {})}\n\n## Files it changed\n" + "\n\n".join(files)
+                  + f"\n\n## Last commands it ran\n{runs}\n\n## Its final answer\n{answer}")
         self.on_event("check", f"reviewing {len(changed)} changed file(s) with a fresh model call")
         message, usage, cost = self.llm.chat([{"role": "system", "content": REVIEWER},
                                               {"role": "user", "content": prompt}])

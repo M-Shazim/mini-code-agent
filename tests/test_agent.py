@@ -1,7 +1,7 @@
 import json
 import threading
 
-from mini_agent.agent import Agent
+from mini_agent.agent import REVIEWER, Agent
 from mini_agent.tools import Tools
 
 
@@ -175,6 +175,7 @@ def test_open_task_nudges_are_limited(tmp_path):
 def test_review_finds_issues_and_the_agent_fixes_them(tmp_path):
     llm = FakeLLM([
         tool_reply(call("write_file", {"path": "calc.py", "content": "def add(a, b):\n    return a - b\n"})),
+        tool_reply(call("run_command", {"command": "python -c \"import calc; print(calc.add(2, 2))\""})),
         answer("Done: add() works."),
         tool_reply(call("edit_file", {"path": "calc.py", "old_text": "a - b", "new_text": "a + b"})),
         answer("Fixed add()."),
@@ -187,7 +188,9 @@ def test_review_finds_issues_and_the_agent_fixes_them(tmp_path):
     assert len(llm.reviewed) == 1
     review_prompt = llm.reviewed[0]
     assert "write add(a, b)" in review_prompt and "return a - b" in review_prompt and "Done: add() works." in review_prompt
-    assert "[review by the app]" in llm.seen[2][-1]["content"]
+    assert "$ python -c" in review_prompt and "exit code 0\n0" in review_prompt  # it sees what ran
+    assert "do not invent inputs" in REVIEWER
+    assert "[review by the app]" in llm.seen[3][-1]["content"]
 
 
 def test_chat_answers_are_not_reviewed(tmp_path):
