@@ -22,7 +22,7 @@ PATH_EVENTS = {"os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate", "
 # events with (src, dst): both must be inside
 TWO_PATH_EVENTS = {"os.rename", "os.symlink", "os.link", "shutil.copyfile", "shutil.move"}
 BLOCKED = {"socket.connect", "socket.sendto", "os.system", "os.exec", "os.spawn", "os.startfile"}
-PYTHON_NAMES = {"python", "python3", "py", "pytest"}
+PYTHON_NAMES = {"python", "python3", "py", "pytest", "miniagentpython"}
 NULL_DEVICES = {os.devnull.lower(), "/dev/null", "nul", "nul:", "\\\\.\\nul", "\\\\?\\nul"}
 # python options without / with a value; accepted and ignored in --python mode
 FLAGS = {"-u", "-B", "-q", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-d", "-v", "-x"}
@@ -68,12 +68,16 @@ def make_hook(root):
 
 
 def is_python(program):
+    """program: an argument list (first item is the program) or a command line string (Windows)."""
     if isinstance(program, (list, tuple)):
-        program = program[0] if program else ""
-    elif isinstance(program, (str, bytes)) and " " in os.fsdecode(program).strip():
-        program = os.fsdecode(program).split()[0]  # a command line string
-    path = os.fsdecode(program).strip('"')
-    name = os.path.basename(path).lower()
+        path = os.fsdecode(program[0]) if program else ""
+    else:
+        path = os.fsdecode(program).strip()
+        if path.startswith('"'):  # the program is quoted when its path has spaces
+            path = path[1:].split('"', 1)[0]
+        elif not os.path.exists(path):
+            path = path.split(" ", 1)[0]
+    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()  # either slash, whatever OS checks it
     for ending in (".exe", ".cmd"):
         name = name.removesuffix(ending)
     return name in PYTHON_NAMES or os.path.realpath(path) == os.path.realpath(sys.executable)

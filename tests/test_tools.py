@@ -313,3 +313,12 @@ def test_guard_allows_every_spelling_of_the_null_device(tmp_path):
         hook("open", (path, "a", 0))
     with pytest.raises(PermissionError):
         hook("open", (str(tmp_path.parent / "x.txt"), "w", 0))
+
+
+def test_guard_knows_python_in_folders_with_spaces():
+    from mini_agent.guard import is_python
+    assert is_python('"C:\\MiniAgent-windows (1)\\MiniAgentPython.exe" -c "print(1)"')  # how Windows passes it
+    assert is_python(["C:\\Program Files\\Python312\\python.exe", "x.py"])
+    assert is_python("python -m pytest")
+    assert not is_python('"C:\\Program Files\\Git\\bin\\bash.exe" -c "ls"')
+    assert not is_python("cmd.exe /c dir")
