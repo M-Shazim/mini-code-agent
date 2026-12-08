@@ -1,13 +1,16 @@
-"""Run python code with an audit hook that blocks risky actions.
+"""Install an audit hook (and optionally the GUI probe) in every Python program the agent runs.
 
-usage: python guard.py <root> script.py [args]
-       python guard.py <root> -m module [args]
-       python guard.py <root> -c "code"
+Every python started from run_command gets it: through sitecustomize.py when we run from source, or
+through the app's own "--python" mode in the frozen .exe (which has Python inside).
 
-Blocks: writing/deleting outside <root>, starting programs, network connections.
+The hook blocks writing/deleting outside the workspace and network connections. Starting other programs
+is allowed (tests often run a CLI); the OS sandbox around the command still applies to them.
 This catches mistakes in generated code. It is not a security boundary on its own
 (Python docs, PEP 578), which is why commands also run in an OS sandbox when possible.
+
+usage: python guard.py <root> script.py [args] | -m module [args] | -c "code"
 """
+import json
 import os
 import runpy
 import sys
@@ -18,8 +21,12 @@ PATH_EVENTS = {"os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate", "
                "shutil.rmtree", "os.chown"}
 # events with (src, dst): both must be inside
 TWO_PATH_EVENTS = {"os.rename", "os.symlink", "os.link", "shutil.copyfile", "shutil.move"}
-BLOCKED = {"subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn",
-           "os.startfile", "os.fork", "socket.connect", "socket.sendto"}
+BLOCKED = {"socket.connect", "socket.sendto"}
+# python options without / with a value; accepted and ignored in --python mode
+FLAGS = {"-u", "-B", "-q", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-d", "-v", "-x"}
+FLAGS_WITH_VALUE = {"-W", "-X"}
+PROBE_WAIT_MS = 1500  # time for the window to settle before it is described
+PROBE_LINES = 150
 
 
 def make_hook(root):
@@ -48,30 +55,143 @@ def make_hook(root):
                 if p is not None and not inside(p):
                     deny(f"{event} outside the output folder: {p}")
         elif event in BLOCKED:
-            deny(f"{event} is not allowed")
+            deny(f"{event} is not allowed (no network)")
 
     return hook
+
+
+def install(root):
+    sys.addaudithook(make_hook(root))
+    if os.environ.get("MINI_AGENT_GUI_PROBE"):
+        install_gui_probe(json.loads(os.environ["MINI_AGENT_GUI_PROBE"]))
+
+
+# ---------------- GUI probe: let the agent see what a tkinter window really shows ----------------
+
+def _text_of(w):
+    parts = []
+    for option in ("text", "title"):
+        try:
+            value = str(w.cget(option))
+        except Exception:  # widget has no such option
+            continue
+        if value:
+            parts.append(value)
+    if hasattr(w, "get") and w.winfo_class() in ("Entry", "TEntry", "Spinbox", "TCombobox"):
+        parts.append(f"value={w.get()!r}")
+    if w.winfo_class() == "Listbox":
+        parts.append(f"items={list(w.get(0, 'end'))[:10]}")
+    if w.winfo_class() == "Canvas":
+        texts = [w.itemcget(i, "text") for i in w.find_all() if w.type(i) == "text"]
+        parts.append(f"{len(w.find_all())} items" + (f", texts={texts[:15]}" if texts else ""))
+    return " | ".join(" ".join(p.split()) for p in parts)
+
+
+def describe(root):
+    """One line per visible widget: indent, class, text, position and size."""
+    lines = []
+
+    def walk(w, depth):
+        if not w.winfo_ismapped():
+            return  # hidden (never packed, pack_forget, withdrawn): the user does not see it or its children
+        title = f" title={w.title()!r}" if hasattr(w, "title") and w.winfo_toplevel() is w else ""
+        text = _text_of(w)
+        lines.append(f"{'  ' * depth}{w.winfo_class()}{title}{' ' + repr(text) if text else ''} "
+                     f"at {w.winfo_x()},{w.winfo_y()} size {w.winfo_width()}x{w.winfo_height()}")
+        for child in w.winfo_children():
+            walk(child, depth + 1)
+
+    walk(root, 0)
+    if len(lines) > PROBE_LINES:
+        lines = lines[:PROBE_LINES] + [f"... {len(lines) - PROBE_LINES} more widgets"]
+    return "\n".join(lines) or "(nothing visible: the main window is hidden or empty)"
+
+
+def _find(w, text):
+    if w.winfo_ismapped():
+        try:
+            if " ".join(str(w.cget("text")).split()).lower() == text.lower():
+                return w
+        except Exception:
+            pass
+        for child in w.winfo_children():
+            found = _find(child, text)
+            if found is not None:
+                return found
+    return None
+
+
+def install_gui_probe(options):
+    """Describe the window shortly after mainloop starts, click the named buttons one by one, then close."""
+    import tkinter
+
+    clicks = list(options.get("clicks") or [])
+    original = tkinter.Misc.mainloop
+    state = {"screen": 1, "last": None}
+
+    def step(root):
+        after = f" after clicking {state['last']!r}" if state["last"] else ""
+        print(f"\n[gui probe] screen {state['screen']}{after}:\n{describe(root)}", flush=True)
+        if not clicks:
+            print("[gui probe] done, closing the window", flush=True)
+            root.destroy()
+            return
+        target = clicks.pop(0)
+        widget = _find(root, target)
+        if widget is None:
+            print(f"[gui probe] no visible widget with the text {target!r}; stopping", flush=True)
+            root.destroy()
+            return
+        state["screen"] += 1
+        state["last"] = target
+        if hasattr(widget, "invoke"):
+            widget.invoke()
+        else:
+            widget.event_generate("<Button-1>", x=2, y=2)
+            widget.event_generate("<ButtonRelease-1>", x=2, y=2)
+        root.after(PROBE_WAIT_MS // 2, step, root)
+
+    def mainloop(self, n=0):
+        if not state.get("started"):
+            state["started"] = True
+            root = self._root()
+            root.after(PROBE_WAIT_MS, step, root)
+        return original(self, n)
+
+    tkinter.Misc.mainloop = mainloop
+    tkinter.mainloop = lambda n=0: mainloop(tkinter._get_default_root("run the main loop"), n)
+
+
+# ---------------- run like the python command line ----------------
+
+def run(args):
+    """[options] script.py args | -m module args | -c code args"""
+    while args and (args[0] in FLAGS or args[0][:2] in FLAGS_WITH_VALUE):
+        args = args[2:] if args[0] in FLAGS_WITH_VALUE else args[1:]
+    if not args:
+        print("no script given (the interactive prompt is not available)", file=sys.stderr)
+        return 2
+    if args[0] == "-m":
+        sys.path[0:0] = [os.getcwd()]  # like "python -m": import from the working folder
+        sys.argv = [args[1]] + args[2:]
+        runpy.run_module(args[1], run_name="__main__", alter_sys=True)
+    elif args[0] == "-c":
+        sys.argv = ["-c"] + args[2:]
+        sys.path[0:0] = [os.getcwd()]
+        exec(compile(args[1], "<string>", "exec"), {"__name__": "__main__"})
+    else:
+        sys.argv = args
+        sys.path[0:0] = [os.path.dirname(os.path.abspath(args[0]))]
+        runpy.run_path(args[0], run_name="__main__")
+    return 0
 
 
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
-    root, rest = argv[0], argv[1:]
-    sys.addaudithook(make_hook(root))
-    if rest[0] == "-m":
-        sys.path[0] = os.getcwd()  # like "python -m": import from the working folder
-        sys.argv = [rest[1]] + rest[2:]
-        runpy.run_module(rest[1], run_name="__main__", alter_sys=True)
-    elif rest[0] == "-c":
-        sys.argv = ["-c"] + rest[2:]
-        sys.path[0] = os.getcwd()
-        exec(compile(rest[1], "<string>", "exec"), {"__name__": "__main__"})
-    else:
-        sys.argv = rest
-        sys.path[0] = os.path.dirname(os.path.abspath(rest[0]))
-        runpy.run_path(rest[0], run_name="__main__")
-    return 0
+    install(argv[0])
+    return run(argv[1:])
 
 
 if __name__ == "__main__":

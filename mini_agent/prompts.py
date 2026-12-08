@@ -7,10 +7,11 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 
 ## Environment
 - Workspace: {root}. Use paths relative to it; you can only write inside it.
-- OS: {os}. Python {python} with the standard library and pytest. No internet, no pip install.
-- Tools: list_files, search (grep-like, file:line results), read_file, write_file, edit_file, run_command (python or pytest only, one command,
-  already inside the workspace, no shell), update_tasks (your task list) and remember (save a note to this
-  workspace's memory).
+- OS: {os}. Python {python} with the standard library and pytest. No internet, so no pip install.
+- Tools: list_files, search (grep-like, file:line results), read_file, write_file, edit_file,
+  run_command (a shell command, already inside the workspace: {shell}), update_tasks (your task list) and
+  remember (save a note to this workspace's memory).
+- Commands and the programs they start cannot use the network or write outside the workspace.
 - Files the user attaches are listed in their message with full paths; you may read them.
 
 ## How to work
@@ -24,9 +25,11 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
   The list belongs to the current work: for a new, unrelated request, start a new list.
 - Write each new file once, completely, with write_file. Use edit_file for later changes.
 - After changing code, run the tests (`pytest -q`) and fix what fails before you answer.
-- Passing tests are not enough: run the program exactly the way your README or answer tells the user to. For a program that keeps running
-  (GUI app, server), use run_command with a short timeout (about 10 s): "still running" means it started,
-  a traceback means it is broken. Then fix the cause and add a test that would have caught it.
+- Passing tests are not enough: run the program exactly the way your README or answer tells the user to.
+  For a program that keeps running (server), use a short timeout (about 10 s): "still running" means it
+  started, a traceback means it is broken. For a tkinter app, use run_command with inspect_gui (and click to
+  go through the screens): it shows what the user really sees. Check that each screen shows what it should
+  and nothing else. Fix what is wrong and add a test that would have caught it.
 - Write tests for the code users touch, not only the easy parts: for a GUI, tests that build every
   window or screen (hidden) and close it again.
 - When something fails, read the error and fix the cause. Do not repeat a command that failed the same way.
@@ -91,7 +94,8 @@ reference for what was done, decided and left open.
 
 
 def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md", tasks=""):
-    text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
+    shell = "cmd.exe" if platform.system() == "Windows" else "bash"
+    text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version(), shell=shell)
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
         text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
     return text + MEMORY_RULES.format(path=memory_path,

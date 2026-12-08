@@ -3,12 +3,14 @@
 Rules:
 - write/edit only inside the output folder (never outside, no exceptions)
 - reading outside the output folder needs the user's OK
-- commands run inside the output folder, only python/pytest, with a timeout
+- commands run in the system shell inside the output folder, in the OS sandbox, with a timeout;
+  every Python program they start runs with the guard (guard.py)
 """
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -17,6 +19,7 @@ from pathlib import Path
 from mini_agent import sandbox
 
 GUARD = Path(__file__).with_name("guard.py")
+BIN_DIR = ".tmp/bin"  # python/pytest shims put first on PATH for commands
 SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD")
 
 MAX_OUTPUT = 20_000      # chars sent back to the AI per tool call
@@ -35,7 +38,6 @@ def render_tasks(tasks):
         note = f"  ({t['note']})" if t.get("note") else ""
         lines.append(f"{TASK_STATES[t['status']]} {t['title']}{note}")
     return "\n".join(lines)
-SHELL_TOKENS = {"|", "||", "&&", ";", ">", ">>", "<", "&"}
 SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
@@ -154,16 +156,25 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run one python or pytest command in the workspace, e.g. 'pytest -q' or "
-                           "'python main.py'. No shell features (pipes, &&, cd, redirects). Returns the exit code "
-                           "and output. Programs that keep running (GUI apps, servers) are stopped at the timeout "
-                           "and reported as still running, which means they started without crashing.",
+            "description": "Run a shell command in the workspace (bash on Linux/macOS, cmd.exe on Windows), e.g. "
+                           "'pytest -q', 'python main.py', 'ls -R', 'git status'. Pipes, && and redirects work. "
+                           "Returns the exit code and output. Programs that keep running (GUI apps, servers) are "
+                           "stopped at the timeout and reported as still running, which means they started "
+                           "without crashing. For a tkinter app, set inspect_gui to see what the window really "
+                           "shows.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
                     "timeout": {"type": "integer", "description": f"seconds, default and max {COMMAND_TIMEOUT}; "
                                                                   "use about 10 to check a GUI app starts"},
+                    "inspect_gui": {"type": "boolean", "description": (
+                        "for a command that starts a tkinter app: about 1.5 s after the window opens, print "
+                        "every visible widget (type, text, position, size), then close the app. Hidden widgets "
+                        "are not listed, so you see exactly what the user sees.")},
+                    "click": {"type": "array", "items": {"type": "string"}, "description": (
+                        "with inspect_gui: texts of buttons to click one after another; the visible widgets "
+                        "are printed again after each click")},
                 },
                 "required": ["command"],
             },
@@ -184,10 +195,37 @@ def truncate(text, limit=MAX_OUTPUT):
     return f"{text[:half]}\n\n[... {len(text) - 2 * half} chars cut ...]\n\n{text[-half:]}"
 
 
-def python_cmd():
-    # shortcut: uses the current interpreter; the Windows .exe needs its own entry point (step 9)
-    # that can run guard.py, since target PCs have no Python
-    return [sys.executable]
+def shell_args(command):
+    """The command line for the system shell: cmd.exe on Windows, bash (or sh) elsewhere."""
+    if sys.platform == "win32":
+        return f'cmd.exe /d /s /c "{command}"'  # /s: run the text between the outer quotes as typed
+    return [shutil.which("bash") or "/bin/sh", "-c", command]
+
+
+def write_shims(root):
+    """python, python3, py and pytest for the commands, each running Python with the guard installed.
+    From source: the current interpreter plus a sitecustomize.py that installs the guard.
+    Frozen .exe: the app itself in its --python mode, since the target PC may have no Python."""
+    bin_dir = Path(root) / BIN_DIR
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    frozen = getattr(sys, "frozen", False)
+    python = [sys.executable, "--python"] if frozen else [sys.executable]
+    if not frozen:
+        (bin_dir / "sitecustomize.py").write_text(
+            "import importlib.util, os\n"
+            "_spec = importlib.util.spec_from_file_location('_mini_agent_guard', os.environ['MINI_AGENT_GUARD'])\n"
+            "_guard = importlib.util.module_from_spec(_spec)\n"
+            "_spec.loader.exec_module(_guard)\n"
+            "_guard.install(os.environ['MINI_AGENT_ROOT'])\n", encoding="utf-8")
+    for name, extra in (("python", []), ("python3", []), ("py", []), ("pytest", ["-m", "pytest"])):
+        if sys.platform == "win32":
+            line = " ".join(f'"{x}"' for x in python + extra)
+            (bin_dir / f"{name}.cmd").write_text(f"@{line} %*\r\n", encoding="utf-8")
+        else:
+            shim = bin_dir / name
+            shim.write_text("#!/bin/sh\nexec " + " ".join(shlex.quote(x) for x in python + extra) + ' "$@"\n')
+            shim.chmod(0o755)
+    return bin_dir
 
 
 class Tools:
@@ -330,62 +368,22 @@ class Tools:
             f.write(f"- {time.strftime('%Y-%m-%d %H:%M')}: {note}\n")
         return "saved to memory"
 
-    def simplify(self, command, timeout):
-        """Models often write shell habits. There is no shell, so drop the harmless ones and say so."""
-        notes = []
-        m = re.match(r"\s*cd\s+(\S+)\s*&&\s*(.*)", command, re.S)
-        if m:
-            if self.resolve(m.group(1).strip("'\"")) != self.root:
-                raise ToolError("commands always run in the workspace root; use paths relative to it instead of cd")
-            command = m.group(2)
-            notes.append("cd (already in the workspace)")
-        m = re.match(r"\s*timeout\s+(\d+)s?\s+(.*)", command, re.S)
-        if m:
-            timeout, command = int(m.group(1)), m.group(2)
-            notes.append("timeout (used as the timeout setting)")
-        for pattern in (r"\s*\|\|\s*true\s*$", r"\s*\|\s*(head|tail)\b[^|]*$", r"\s+2>&1"):
-            found = re.search(pattern, command)
-            if found:
-                notes.append(f"'{found.group(0).strip()}' (output is already captured and shortened)")
-                command = command[:found.start()] + command[found.end():]
-        return command.strip(), timeout, notes
-
-    def run_command(self, command, timeout=None):
-        # no shell is used: common shell habits are simplified, anything else is refused
-        command, timeout, notes = self.simplify(command, timeout)
-        try:
-            args = shlex.split(command)
-        except ValueError as e:
-            raise ToolError(f"could not parse command: {e}")
-        if not args:
+    def run_command(self, command, timeout=None, inspect_gui=False, click=None):
+        if not str(command).strip():
             raise ToolError("empty command")
-        if args[0] in ("python", "python3", "py"):
-            args = args[1:]
-        elif args[0] == "pytest":
-            args = ["-m", "pytest"] + args[1:]
-        else:
-            raise ToolError(f"only python and pytest can be run, not '{args[0]}'. Commands already start in the "
-                            "workspace (no cd needed); use list_files and read_file to look around.")
-        if not args:
-            raise ToolError("give a script or -m module to run")
-        if SHELL_TOKENS & set(args):
-            raise ToolError("no shell here: run one command without pipes, &&, ; or redirects")
         self.check_command(command)
-        # every command runs under the guard, inside the OS sandbox when available
-        full = python_cmd() + [str(GUARD), str(self.root)] + args
+        env = self.command_env()
+        if inspect_gui:
+            env["MINI_AGENT_GUI_PROBE"] = json.dumps({"clicks": [str(c) for c in (click or [])]})
         limit = max(1, min(int(timeout or COMMAND_TIMEOUT), COMMAND_TIMEOUT))
         try:
-            code, output = sandbox.run(full, self.root, limit, self.command_env())
+            code, output = sandbox.run(shell_args(command), self.root, limit, env)
         except subprocess.TimeoutExpired as e:
             so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
                              for x in (e.stdout, e.stderr) if x)
-            return (self._noted(notes) + f"still running after {limit}s, so it was stopped. For a program that waits for the user "
+            return (f"still running after {limit}s, so it was stopped. For a program that waits for the user "
                     f"(GUI app, server) this means it started without crashing.\nOutput so far:\n{so_far}").strip()
-        return (self._noted(notes) + f"exit code {code}\n{output}").strip()
-
-    @staticmethod
-    def _noted(notes):
-        return f"(note: ignored {', '.join(notes)})\n" if notes else ""
+        return f"exit code {code}\n{output}".strip()
 
     def check_command(self, command):
         if self.commands_allowed:
@@ -401,6 +399,10 @@ class Tools:
         env = {k: v for k, v in os.environ.items() if not any(w in k.upper() for w in SECRET_WORDS)}
         tmp = self.root / ".tmp"
         tmp.mkdir(exist_ok=True)
+        bin_dir = write_shims(self.root)
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        env.update(MINI_AGENT_ROOT=str(self.root), MINI_AGENT_GUARD=str(GUARD), PYTHONPATH=os.pathsep.join(
+            filter(None, [str(bin_dir), os.environ.get("PYTHONPATH")])))
         env.update(TMP=str(tmp), TEMP=str(tmp), TMPDIR=str(tmp),
                    PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1",
                    PYTEST_ADDOPTS="-p no:cacheprovider")  # no .pytest_cache left in the project

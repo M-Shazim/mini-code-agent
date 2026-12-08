@@ -4,7 +4,7 @@ Linux:   bubblewrap. The whole system is read-only, only the output folder is
          writable, and there is no network.
 Windows: the command runs as a Low integrity process. Windows itself blocks writes
          to anything not marked Low; only the output folder is marked Low.
-         A Job object kills leftover processes, blocks new ones and caps memory.
+         A Job object kills leftover processes and caps memory.
 Else:    no OS sandbox (the Python guard still runs).
 """
 import os
@@ -35,7 +35,7 @@ def mode():
 
 
 def run(args, cwd, timeout, env):
-    """Run args in the sandbox. Returns (exit_code, output). Raises subprocess.TimeoutExpired."""
+    """Run args (a list, or on Windows a command line string) in the sandbox. Returns (exit_code, output). Raises subprocess.TimeoutExpired."""
     global _mode
     cwd = os.path.realpath(cwd)
     if mode() == "bubblewrap":
@@ -50,9 +50,29 @@ def run(args, cwd, timeout, env):
 
 
 def _plain(args, cwd, timeout, env):
-    r = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True,
-                       timeout=timeout, encoding="utf-8", errors="replace")
-    return r.returncode, r.stdout + r.stderr
+    # own process group, so a timeout also stops what the command started (a shell's GUI app, a server)
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+             else {"start_new_session": True})
+    with subprocess.Popen(args, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace", **group) as p:
+        try:
+            output, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(p)
+            output, _ = p.communicate()
+            raise subprocess.TimeoutExpired(args, timeout, output=output)
+    return p.returncode, output
+
+
+def _kill_tree(p):
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    else:
+        import signal
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 # ---------------- Linux: bubblewrap ----------------
@@ -137,12 +157,12 @@ def _windows_low(args, cwd, timeout, env):
     check(a32.SetTokenInformation(low_token, 25, ctypes.byref(label),  # 25 = TokenIntegrityLevel
                                   ctypes.sizeof(label) + a32.GetLengthSid(sid)), "SetTokenInformation")
 
-    # 2. job object: kill everything when we close it, no child processes, memory cap
+    # 2. job object: everything the command starts (the shell runs other programs) is killed when we close
+    # it, and each process gets a memory cap. Children inherit the Low integrity level.
     job = k32.CreateJobObjectW(None, None)
     check(job, "CreateJobObject")
     limits = EXTENDED_LIMITS()
-    limits.Basic.LimitFlags = 0x2000 | 0x0008 | 0x0100  # kill on close | process count | memory
-    limits.Basic.ActiveProcessLimit = 1
+    limits.Basic.LimitFlags = 0x2000 | 0x0100  # kill on close | memory
     limits.ProcessMemoryLimit = MEMORY_LIMIT
     check(k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)),
           "SetInformationJobObject")
@@ -158,7 +178,7 @@ def _windows_low(args, cwd, timeout, env):
     si = STARTUPINFO(cb=ctypes.sizeof(STARTUPINFO), dwFlags=0x100,  # STARTF_USESTDHANDLES
                      hStdInput=null_h, hStdOutput=write_h, hStdError=write_h)
     pi = PROCESS_INFORMATION()
-    cmdline = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
+    cmdline = ctypes.create_unicode_buffer(args if isinstance(args, str) else subprocess.list2cmdline(args))
     env_block = ctypes.create_unicode_buffer("\0".join(f"{k}={v}" for k, v in env.items()) + "\0\0")
     flags = 0x4 | 0x400 | 0x08000000  # suspended | unicode env | no console window
 

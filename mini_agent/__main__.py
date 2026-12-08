@@ -1,6 +1,7 @@
 """python -m mini_agent             -> desktop window (also what the .exe does on double-click)
 python -m mini_agent --tui           -> terminal UI
-python -m mini_agent DOC VIEW -o OUT -> command line run"""
+python -m mini_agent DOC VIEW -o OUT -> command line run
+app --python ARGS                    -> run Python code with the guard (how the .exe runs the agent's code)"""
 import argparse
 import os
 import sys
@@ -22,6 +23,11 @@ def ask_terminal(question):
 
 
 def main():
+    if sys.argv[1:2] == ["--python"]:
+        # the frozen .exe acting as "python" for the agent's commands (tools.write_shims)
+        from mini_agent import guard
+        guard.install(os.environ.get("MINI_AGENT_ROOT") or os.getcwd())
+        sys.exit(guard.run(sys.argv[2:]))
     if len(sys.argv) == 1:
         from mini_agent import gui
         load_env()
