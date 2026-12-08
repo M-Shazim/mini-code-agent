@@ -173,17 +173,30 @@ class Session:
             self.save()  # keep the chat even if the model call failed
             shutil.rmtree(self.workspace / ".tmp", ignore_errors=True)  # temp files from commands
         result["seconds"] = round(time.time() - started)
-        if result["status"] == "done" and read_memory(self.workspace) == notes_before and result["turns"] > 1:
-            # the agent did work but saved no notes: keep at least the outcome for the next session
-            add_memory(self.workspace, "finished a request without saving notes. Its final answer began: "
-                                       + " ".join(result["answer"].split())[:300])
-        if result["status"] != "done":
-            add_memory(self.workspace, f"the last run stopped early ({result['status']}) after {result['turns']} "
-                                       "steps. Continue from the notes and the files.")
+        stopped = result["status"] != "done"
+        if stopped or (read_memory(self.workspace) == notes_before and result["turns"] > 1):
+            # a run that stopped, or did work without saving notes: keep the facts for the next session
+            add_memory(self.workspace, self._handoff(text, result))
         self._event("done", json.dumps({k: result[k] for k in ("status", "turns", "seconds")}
                                        | {"cost": self.agent.cost}))
         self.save()
         return result
+
+    def _handoff(self, request, result):
+        """A factual note about the run, written by the app (not the model)."""
+        open_tasks = [t["title"] for t in self.tools.open_tasks()]
+        facts = [f"request {' '.join(request.split())[:120]!r}",
+                 "finished" if result["status"] == "done" else
+                 f"stopped early ({result['status']}) after {result['turns']} steps, so continue from here",
+                 "files changed: " + (", ".join(self.agent.changed[:15]) or "none")]
+        if self.agent.last_test:
+            facts.append(f"last test run: {self.agent.last_test}")
+        if open_tasks:
+            facts.append("open tasks: " + "; ".join(open_tasks[:10]))
+        answer = " ".join(result["answer"].split())[:300]
+        if answer:
+            facts.append(f"answer began: {answer}")
+        return ". ".join(facts)
 
     def _system_prompt(self):
         return system_prompt(self.workspace, sandbox.mode(), read_memory(self.workspace), MEMORY)
@@ -193,6 +206,8 @@ class Session:
             log.write(f"{time.strftime('%H:%M:%S')} [{kind}] {text}\n")
         if kind != "start":
             self.events.append((kind, text))
+        if kind == "turn":
+            self.save()  # after every step, so closing the app mid-run keeps the chat
         if self.on_event:
             self.on_event(kind, text)
 

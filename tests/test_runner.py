@@ -146,3 +146,21 @@ def test_a_new_chat_starts_a_new_task_list(tmp_path):
     assert first.tools.open_tasks()
     Session(ws, fake([answer("ok")])).send("new chat")
     assert not first.tools.read_tasks()
+
+
+def test_stopped_run_leaves_facts_and_a_saved_chat(tmp_path):
+    from mini_agent.runner import chats_dir, read_memory
+    ws = tmp_path / "ws"
+    llm = fake([tool_reply(call("write_file", {"path": "test_a.py", "content": "def test_a():\n    pass\n"})),
+                tool_reply(call("run_command", {"command": "pytest -q"}))])
+    session = Session(ws, llm)
+    session.tools.ask = lambda q: "run"
+    session.agent.max_turns = 2
+    saved = []
+    session.on_event = lambda kind, text: kind == "turn" and saved.append(
+        len(json.loads((chats_dir() / f"{session.chat_id}.json").read_text())["messages"]))
+    session.send("add a test")
+    assert saved == [3, 5]  # saved after each step (system, request, reply, ...)
+    note = read_memory(ws)
+    assert "stopped early (max_turns) after 2 steps" in note and "files changed: test_a.py" in note
+    assert "last test run: 1 passed" in note

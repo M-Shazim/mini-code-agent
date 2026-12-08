@@ -60,6 +60,8 @@ class Agent:
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
         self.review = review  # a second model call checks the work before it counts as done
+        self.changed = []    # files changed for the latest message
+        self.last_test = ""  # last line of the latest pytest run
 
     def send(self, text):
         """Add a user message and work until the model stops calling tools.
@@ -71,7 +73,8 @@ class Agent:
         checks_left = CLAIM_CHECKS
         task_checks_left = TASK_CHECKS
         reviews_left = 1 if self.review else 0
-        changed = []  # files written or edited for this message, in order
+        changed = self.changed = []  # files written or edited for this message, in order
+        self.last_test = ""
         planned = False  # the task list is only enforced if it was set for this message
         last_text = ""  # the agent's latest message, kept as the answer even if the run stops early
         for turn in range(1, self.max_turns + 1):
@@ -144,6 +147,8 @@ class Agent:
                 result = self._run_tool(name, raw)
                 if name == "run_command":
                     outputs.append((_command_of(raw), result[-REVIEW_OUTPUT:]))
+                    if "pytest" in _command_of(raw) and result.strip():
+                        self.last_test = result.strip().splitlines()[-1].strip("= ")[:120]
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
         return self._result("max_turns", self.max_turns, _with_last(f"stopped after {self.max_turns} turns", last_text))
