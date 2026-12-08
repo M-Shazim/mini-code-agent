@@ -3,8 +3,8 @@
 Every python started from run_command gets it: through sitecustomize.py when we run from source, or
 through the app's own "--python" mode in the frozen .exe (which has Python inside).
 
-The hook blocks writing/deleting outside the workspace and network connections. Starting other programs
-is allowed (tests often run a CLI); the OS sandbox around the command still applies to them.
+The hook blocks writing/deleting outside the workspace, network connections and starting programs other
+than Python itself (a test may run the CLI it tests; that Python gets the guard too).
 This catches mistakes in generated code. It is not a security boundary on its own
 (Python docs, PEP 578), which is why commands also run in an OS sandbox when possible.
 
@@ -21,7 +21,8 @@ PATH_EVENTS = {"os.remove", "os.rmdir", "os.mkdir", "os.chmod", "os.truncate", "
                "shutil.rmtree", "os.chown"}
 # events with (src, dst): both must be inside
 TWO_PATH_EVENTS = {"os.rename", "os.symlink", "os.link", "shutil.copyfile", "shutil.move"}
-BLOCKED = {"socket.connect", "socket.sendto"}
+BLOCKED = {"socket.connect", "socket.sendto", "os.system", "os.exec", "os.spawn", "os.startfile"}
+PYTHON_NAMES = {"python", "python3", "py", "pytest"}
 # python options without / with a value; accepted and ignored in --python mode
 FLAGS = {"-u", "-B", "-q", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-d", "-v", "-x"}
 FLAGS_WITH_VALUE = {"-W", "-X"}
@@ -54,10 +55,25 @@ def make_hook(root):
             for p in args[:2]:
                 if p is not None and not inside(p):
                     deny(f"{event} outside the output folder: {p}")
+        elif event in ("subprocess.Popen", "os.posix_spawn"):
+            if not is_python(args[0] if event == "os.posix_spawn" else (args[0] or args[1])):
+                deny(f"starting other programs is not allowed, only python: {args[:2]}")
         elif event in BLOCKED:
-            deny(f"{event} is not allowed (no network)")
+            deny(f"{event} is not allowed")
 
     return hook
+
+
+def is_python(program):
+    if isinstance(program, (list, tuple)):
+        program = program[0] if program else ""
+    elif isinstance(program, (str, bytes)) and " " in os.fsdecode(program).strip():
+        program = os.fsdecode(program).split()[0]  # a command line string
+    path = os.fsdecode(program).strip('"')
+    name = os.path.basename(path).lower()
+    for ending in (".exe", ".cmd"):
+        name = name.removesuffix(ending)
+    return name in PYTHON_NAMES or os.path.realpath(path) == os.path.realpath(sys.executable)
 
 
 def install(root):

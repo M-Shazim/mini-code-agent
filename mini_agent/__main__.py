@@ -23,11 +23,13 @@ def ask_terminal(question):
 
 
 def main():
-    if sys.argv[1:2] == ["--python"]:
-        # the frozen .exe acting as "python" for the agent's commands (tools.write_shims)
+    if sys.argv[1:2] == ["--python"] or (getattr(sys, "frozen", False) and os.environ.get("MINI_AGENT_ROOT")):
+        # the frozen .exe acting as "python" for the agent's commands: run_command starts it with the
+        # workspace in MINI_AGENT_ROOT, and a test may start it again through sys.executable
         from mini_agent import guard
         guard.install(os.environ.get("MINI_AGENT_ROOT") or os.getcwd())
-        sys.exit(guard.run(sys.argv[2:]))
+        args = sys.argv[2:] if sys.argv[1:2] == ["--python"] else sys.argv[1:]
+        sys.exit(guard.run(args))
     if len(sys.argv) == 1:
         from mini_agent import gui
         load_env()

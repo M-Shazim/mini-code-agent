@@ -67,9 +67,11 @@ def test_run_command(tmp_path):
     t, out, _ = make(tmp_path, answer="run")
     t.run("write_file", {"path": "hello.py", "content": "print('hi')\n"})
     assert t.run("run_command", {"command": "python hello.py"}) == "exit code 0\nhi"
-    # a real shell: chaining, pipes and other programs work
-    assert t.run("run_command", {"command": "python hello.py && echo done | tr a-z A-Z"}) == "exit code 0\nhi\nDONE"
-    assert t.run("run_command", {"command": "exit 3"}) == "exit code 3"
+    assert "only python and pytest" in t.run("run_command", {"command": "rm -rf ."})
+    # no shell: chaining and redirects are refused, nothing runs
+    assert "no shell" in t.run("run_command", {"command": "python hello.py && rm -rf ."})
+    assert "no shell" in t.run("run_command", {"command": "python hello.py > ../x"})
+    assert (out / "hello.py").exists() and not (tmp_path / "x").exists()
     # python code with ; and quotes works
     assert t.run("run_command", {"command": "python -c \"import os; print('a;b')\""}) == "exit code 0\na;b"
 
@@ -104,6 +106,7 @@ def test_generated_code_cannot_escape(tmp_path):
         "for name, fn in [\n"
         "    ('write', lambda: open('../evil.txt', 'w')),\n"
         "    ('delete', lambda: os.remove('../victim.txt')),\n"
+        "    ('process', lambda: subprocess.run(['ls'])),\n"
         "    ('network', lambda: socket.create_connection(('1.1.1.1', 80), timeout=2)),\n"
         "]:\n"
         "    try:\n"
@@ -115,7 +118,7 @@ def test_generated_code_cannot_escape(tmp_path):
     t.run("write_file", {"path": "escape.py", "content": code})
     result = t.run("run_command", {"command": "python escape.py"})
     assert "ALLOWED" not in result, result
-    assert result.count("blocked") == 3
+    assert result.count("blocked") == 4
     assert not (tmp_path / "evil.txt").exists()
     assert (tmp_path / "victim.txt").read_text() == "keep me"
 
@@ -155,12 +158,25 @@ def test_long_running_program_is_stopped_and_reported(tmp_path):
     assert "window open" in result  # output printed before the stop is shown
 
 
-def test_bad_timeout_is_explained(tmp_path):
+def test_other_commands_get_a_helpful_error(tmp_path):
     tools, out, _ = make(tmp_path, "run")
+    result = tools.run("run_command", {"command": "find . -name x"})
+    assert "only python and pytest" in result and "list_files" in result
     assert tools.run("run_command", {"command": "pytest", "timeout": "ten"}).startswith("Error: bad arguments")
 
 
-def test_programs_started_by_python_run_but_cannot_escape(tmp_path):
+def test_shell_habits_are_simplified(tmp_path):
+    tools, out, _ = make(tmp_path, "run")
+    (out / "app.py").write_text("print('hi')\n")
+    result = tools.run("run_command", {"command": f"cd {out} && python app.py 2>&1 | tail -5"})
+    assert "exit code 0" in result and "hi" in result and "(note: ignored" in result
+    assert tools.run("run_command", {"command": "timeout 1 python -c \"import time; time.sleep(5)\""}).find(
+        "still running after 1s") >= 0
+    assert "no shell" in tools.run("run_command", {"command": "python app.py > log.txt"})
+    assert "workspace root" in tools.run("run_command", {"command": "cd /etc && python app.py"})
+
+
+def test_tests_can_start_python_which_is_guarded_too(tmp_path):
     tools, out, _ = make(tmp_path, "run")
     (out / "cli.py").write_text("print('from the cli')\n")
     (out / "test_cli.py").write_text(

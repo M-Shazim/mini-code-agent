@@ -9,9 +9,10 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - Workspace: {root}. Use paths relative to it; you can only write inside it.
 - OS: {os}. Python {python} with the standard library and pytest. No internet, so no pip install.
 - Tools: list_files, search (grep-like, file:line results), read_file, write_file, edit_file,
-  run_command (a shell command, already inside the workspace: {shell}), update_tasks (your task list) and
-  remember (save a note to this workspace's memory).
-- Commands and the programs they start cannot use the network or write outside the workspace.
+  run_command (python or pytest only, one command, already inside the workspace, no shell), update_tasks
+  (your task list) and remember (save a note to this workspace's memory).
+- Programs you run cannot use the network, write outside the workspace or start programs other than
+  Python (a test may run your CLI with subprocess and sys.executable).
 - Files the user attaches are listed in their message with full paths; you may read them.
 
 ## How to work
@@ -94,8 +95,7 @@ reference for what was done, decided and left open.
 
 
 def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md", tasks=""):
-    shell = "cmd.exe" if platform.system() == "Windows" else "bash"
-    text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version(), shell=shell)
+    text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
         text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
     return text + MEMORY_RULES.format(path=memory_path,

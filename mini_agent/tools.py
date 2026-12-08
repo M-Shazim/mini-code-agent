@@ -3,14 +3,13 @@
 Rules:
 - write/edit only inside the output folder (never outside, no exceptions)
 - reading outside the output folder needs the user's OK
-- commands run in the system shell inside the output folder, in the OS sandbox, with a timeout;
-  every Python program they start runs with the guard (guard.py)
+- commands run inside the output folder, only python/pytest, in the OS sandbox, with a timeout;
+  every Python program runs with the guard (guard.py), also ones the agent's code starts
 """
 import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import time
@@ -38,6 +37,7 @@ def render_tasks(tasks):
         note = f"  ({t['note']})" if t.get("note") else ""
         lines.append(f"{TASK_STATES[t['status']]} {t['title']}{note}")
     return "\n".join(lines)
+SHELL_TOKENS = {"|", "||", "&&", ";", ">", ">>", "<", "&"}
 SKIP_DIRS = {".git", ".tmp", ".mini_agent", "__pycache__", ".venv", "venv", "node_modules", ".pytest_cache"}
 
 # Tool descriptions in the OpenAI function-calling format (DeepSeek uses the same format).
@@ -156,12 +156,11 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a shell command in the workspace (bash on Linux/macOS, cmd.exe on Windows), e.g. "
-                           "'pytest -q', 'python main.py', 'ls -R', 'git status'. Pipes, && and redirects work. "
-                           "Returns the exit code and output. Programs that keep running (GUI apps, servers) are "
-                           "stopped at the timeout and reported as still running, which means they started "
-                           "without crashing. For a tkinter app, set inspect_gui to see what the window really "
-                           "shows.",
+            "description": "Run one python or pytest command in the workspace, e.g. 'pytest -q' or "
+                           "'python main.py'. No shell features (pipes, &&, cd, redirects). Returns the exit code "
+                           "and output. Programs that keep running (GUI apps, servers) are stopped at the timeout "
+                           "and reported as still running, which means they started without crashing. For a "
+                           "tkinter app, set inspect_gui to see what the window really shows.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -195,17 +194,10 @@ def truncate(text, limit=MAX_OUTPUT):
     return f"{text[:half]}\n\n[... {len(text) - 2 * half} chars cut ...]\n\n{text[-half:]}"
 
 
-def shell_args(command):
-    """The command line for the system shell: cmd.exe on Windows, bash (or sh) elsewhere."""
-    if sys.platform == "win32":
-        return f'cmd.exe /d /s /c "{command}"'  # /s: run the text between the outer quotes as typed
-    return [shutil.which("bash") or "/bin/sh", "-c", command]
-
-
 def write_shims(root):
-    """python, python3, py and pytest for the commands, each running Python with the guard installed.
-    From source: the current interpreter plus a sitecustomize.py that installs the guard.
-    Frozen .exe: the app itself in its --python mode, since the target PC may have no Python."""
+    """python, python3, py and pytest on PATH for programs the agent's code starts (a test running the CLI
+    it tests), so they use our Python with the guard. From source a sitecustomize.py installs the guard;
+    the frozen .exe acts as Python itself, since the target PC may have no Python."""
     bin_dir = Path(root) / BIN_DIR
     bin_dir.mkdir(parents=True, exist_ok=True)
     frozen = getattr(sys, "frozen", False)
@@ -368,22 +360,64 @@ class Tools:
             f.write(f"- {time.strftime('%Y-%m-%d %H:%M')}: {note}\n")
         return "saved to memory"
 
+    def simplify(self, command, timeout):
+        """Models often write shell habits. There is no shell, so drop the harmless ones and say so."""
+        notes = []
+        m = re.match(r"\s*cd\s+(\S+)\s*&&\s*(.*)", command, re.S)
+        if m:
+            if self.resolve(m.group(1).strip("'\"")) != self.root:
+                raise ToolError("commands always run in the workspace root; use paths relative to it instead of cd")
+            command = m.group(2)
+            notes.append("cd (already in the workspace)")
+        m = re.match(r"\s*timeout\s+(\d+)s?\s+(.*)", command, re.S)
+        if m:
+            timeout, command = int(m.group(1)), m.group(2)
+            notes.append("timeout (used as the timeout setting)")
+        for pattern in (r"\s*\|\|\s*true\s*$", r"\s*\|\s*(head|tail)\b[^|]*$", r"\s+2>&1"):
+            found = re.search(pattern, command)
+            if found:
+                notes.append(f"'{found.group(0).strip()}' (output is already captured and shortened)")
+                command = command[:found.start()] + command[found.end():]
+        return command.strip(), timeout, notes
+
     def run_command(self, command, timeout=None, inspect_gui=False, click=None):
-        if not str(command).strip():
+        # no shell is used: common shell habits are simplified, anything else is refused
+        command, timeout, notes = self.simplify(command, timeout)
+        try:
+            args = shlex.split(command)
+        except ValueError as e:
+            raise ToolError(f"could not parse command: {e}")
+        if not args:
             raise ToolError("empty command")
+        if args[0] in ("python", "python3", "py"):
+            args = args[1:]
+        elif args[0] == "pytest":
+            args = ["-m", "pytest"] + args[1:]
+        else:
+            raise ToolError(f"only python and pytest can be run, not '{args[0]}'. Commands already start in the "
+                            "workspace (no cd needed); use list_files and read_file to look around.")
+        if not args:
+            raise ToolError("give a script or -m module to run")
+        if SHELL_TOKENS & set(args):
+            raise ToolError("no shell here: run one command without pipes, &&, ; or redirects")
         self.check_command(command)
+        # the guard is installed by sitecustomize (or the .exe's python mode), inside the OS sandbox when available
         env = self.command_env()
         if inspect_gui:
             env["MINI_AGENT_GUI_PROBE"] = json.dumps({"clicks": [str(c) for c in (click or [])]})
         limit = max(1, min(int(timeout or COMMAND_TIMEOUT), COMMAND_TIMEOUT))
         try:
-            code, output = sandbox.run(shell_args(command), self.root, limit, env)
+            code, output = sandbox.run([sys.executable] + args, self.root, limit, env)
         except subprocess.TimeoutExpired as e:
             so_far = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
                              for x in (e.stdout, e.stderr) if x)
-            return (f"still running after {limit}s, so it was stopped. For a program that waits for the user "
+            return (self._noted(notes) + f"still running after {limit}s, so it was stopped. For a program that waits for the user "
                     f"(GUI app, server) this means it started without crashing.\nOutput so far:\n{so_far}").strip()
-        return f"exit code {code}\n{output}".strip()
+        return (self._noted(notes) + f"exit code {code}\n{output}").strip()
+
+    @staticmethod
+    def _noted(notes):
+        return f"(note: ignored {', '.join(notes)})\n" if notes else ""
 
     def check_command(self, command):
         if self.commands_allowed:
