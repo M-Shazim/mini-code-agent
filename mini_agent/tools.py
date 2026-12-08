@@ -127,10 +127,12 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "Read a text file and return its content.",
+            "description": "Read a text file. Big files come back in parts: give start_line and end_line "
+                           "(from 1, as search shows them) to read a part.",
             "parameters": {
                 "type": "object",
-                "properties": {"path": {"type": "string"}},
+                "properties": {"path": {"type": "string"}, "start_line": {"type": "integer"},
+                               "end_line": {"type": "integer"}},
                 "required": ["path"],
             },
         },
@@ -308,11 +310,26 @@ class Tools:
                         return "\n".join(hits) + f"\n... stopped at {MAX_HITS} matches; search more narrowly"
         return "\n".join(hits) or "no matches"
 
-    def read_file(self, path):
+    def read_file(self, path, start_line=None, end_line=None):
         p = self.check_read_path(path)
         if not p.is_file():
             raise ToolError(f"file not found: {path}")
-        return p.read_text(encoding="utf-8", errors="replace")
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if start_line is None and end_line is None and len(text) <= MAX_OUTPUT:
+            return text
+        lines = text.splitlines(keepends=True)
+        first = max(1, int(start_line or 1))
+        last, used = first - 1, 0
+        for line in lines[first - 1:int(end_line or len(lines))]:
+            if used + len(line) > MAX_OUTPUT - 300:
+                break
+            used += len(line)
+            last += 1
+        part = "".join(lines[first - 1:last])
+        more = ("" if part.endswith("\n") else "\n") + (f"[showed lines {first}-{last} of {len(lines)}; read more with start_line={last + 1}]"
+                                                          if last < len(lines) else "")
+        return f"[lines {first}-{last} of {len(lines)}]\n{part}{more}" if part or first == 1 else \
+            f"[the file has {len(lines)} lines]"
 
     def write_file(self, path, content):
         p = self.check_write_path(path)

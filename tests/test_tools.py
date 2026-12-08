@@ -251,3 +251,14 @@ def test_task_updates_change_single_tasks(tmp_path):
     assert "no task number 5" in tools.run("update_tasks", {"updates": [{"index": 5, "status": "done"}]})
     assert "reason" in tools.run("update_tasks", {"updates": [{"index": 1, "status": "dropped"}]})
     assert [t["status"] for t in tools.read_tasks()] == ["todo", "done"]
+
+
+def test_big_files_are_read_in_parts(tmp_path):
+    tools, out, _ = make(tmp_path)
+    (out / "big.py").write_text("".join(f"line_{i} = {'x' * 60}\n" for i in range(1, 601)))  # about 42K chars
+    first = tools.run("read_file", {"path": "big.py"})
+    assert first.startswith("[lines 1-") and "read more with start_line=" in first and "[..." not in first
+    part = tools.run("read_file", {"path": "big.py", "start_line": 400, "end_line": 402})
+    assert part.splitlines()[0] == "[lines 400-402 of 600]" and part.splitlines()[1].startswith("line_400 =")
+    assert "showed" in part and len(part.splitlines()) == 5
+    assert tools.run("read_file", {"path": "big.py", "start_line": 900}) == "[the file has 600 lines]"
