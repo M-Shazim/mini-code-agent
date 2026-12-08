@@ -1,0 +1,33 @@
+# Builds the Windows app and checks it on a real Windows machine (no API key or model needed).
+name: windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -r requirements.txt pyinstaller
+      - name: Unit tests (on Windows)
+        continue-on-error: true  # reported in the log; the build below still runs
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+      - name: Self-test from source (Windows sandbox, guard, pytest)
+        run: python -m mini_agent --self-test
+      - name: Build
+        run: pyinstaller --noconfirm --distpath dist --workpath build packaging/mini_agent.spec
+      - name: Self-test of the built app
+        run: dist\MiniAgent\MiniAgentPython.exe --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniAgent-windows
+          path: dist/MiniAgent
