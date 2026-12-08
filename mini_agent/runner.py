@@ -12,7 +12,7 @@ from pathlib import Path
 from mini_agent import sandbox
 from mini_agent.agent import Agent
 from mini_agent.docs_to_json import build_spec
-from mini_agent.prompts import build_task, system_prompt
+from mini_agent.prompts import attached_spec, system_prompt
 from mini_agent.tools import MEMORY_FILE, Tools
 
 # suggested models per provider; the first is the default. Any other model name can be typed in.
@@ -143,14 +143,16 @@ class Session:
                 json.dumps(spec, indent=1, ensure_ascii=False), encoding="utf-8")
             self._event("spec", f"converted {Path(pair[0]).name} + {Path(pair[1]).name} -> docs/spec.json "
                                 f"({len(spec['architecture'])} sections, {len(spec['diagrams'])} diagrams)")
-            message = build_task(spec, text)
+            # the user's words say what to build; the documents only come along, in a compact form
+            message = (text.strip() or "Build what the attached documents describe.") + attached_spec(
+                spec, [Path(p).name for p in pair])
         else:
             message = text
             if attachments:
                 message += "\n\nAttached files:\n" + "\n".join(attachments)
 
         if not self.title:
-            self.title = (text.strip() or "Build from architecture docs").splitlines()[0][:60]
+            self.title = (text.strip() or "Build from the attached documents").splitlines()[0][:60]
         if len(self.agent.messages) == 1:
             self.tools.clear_tasks()  # a new chat starts a new task list; the memory notes keep the history
         self._event("user", json.dumps({"text": text, "files": attachments}))
@@ -212,7 +214,7 @@ class Session:
             self.on_event(kind, text)
 
 
-def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00, stop=None):
-    """The professor's task in one call: build the project from the two architecture files."""
+def run_job(doc_path, view_path, out_dir, llm, ask=None, on_event=None, cost_limit=1.00, stop=None, request=""):
+    """One request with an architecture doc and its views attached, as the command line runs it."""
     session = Session(out_dir, llm, ask=ask, on_event=on_event, cost_limit=cost_limit)
-    return session.send("", attachments=[doc_path, view_path], stop=stop)
+    return session.send(request, attachments=[doc_path, view_path], stop=stop)

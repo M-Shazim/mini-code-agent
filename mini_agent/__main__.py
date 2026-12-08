@@ -1,6 +1,6 @@
 """python -m mini_agent             -> desktop window (also what the .exe does on double-click)
 python -m mini_agent --tui           -> terminal UI
-python -m mini_agent DOC VIEW -o OUT -> command line run
+python -m mini_agent DOC VIEW -o OUT [-r REQUEST] -> command line run
 app --python ARGS                    -> run Python code with the guard (how the .exe runs the agent's code)
 app --self-test                      -> check this PC can run the agent's code (sandbox, Python, pytest)"""
 import argparse
@@ -68,6 +68,7 @@ def main():
     p.add_argument("doc")
     p.add_argument("view")
     p.add_argument("-o", "--out", required=True)
+    p.add_argument("-r", "--request", default="", help="what to build (default: what the documents describe)")
     p.add_argument("--provider", default="deepseek", choices=list(PROVIDERS))
     p.add_argument("--model", help="default: the provider's DeepSeek V4 Pro")
     p.add_argument("--no-thinking", action="store_true")
@@ -81,7 +82,7 @@ def main():
     llm = LLM(key, args.provider, args.model, thinking=not args.no_thinking)
     ask = (lambda q: "run" if q.startswith("The agent wants to run") else ask_terminal(q)) if args.yes else ask_terminal
     try:
-        result = run_job(args.doc, args.view, args.out, llm, ask=ask)
+        result = run_job(args.doc, args.view, args.out, llm, ask=ask, request=args.request)
     except (LLMError, FileNotFoundError) as e:
         sys.exit(f"error: {e}")  # the chat is saved, so it can be continued later
     print(f"\n{result['status']}: {result['turns']} turns, ${result['cost']:.4f}, {result['seconds']}s")

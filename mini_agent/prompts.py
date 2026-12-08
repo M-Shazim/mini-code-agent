@@ -7,7 +7,8 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 
 ## Environment
 - Workspace: {root}. Use paths relative to it; you can only write inside it.
-- OS: {os}. Python {python} with the standard library and pytest. No internet, so no pip install.
+- OS: {os}. Python {python} with the standard library and pytest. No internet, so no pip install: use the
+  standard library (for example tkinter for a GUI, sqlite3 or json for data).
 - Tools: list_files, search (grep-like, file:line results), read_file, write_file, edit_file,
   run_command (python or pytest only, one command, already inside the workspace, no shell), update_tasks
   (your task list) and remember (save a note to this workspace's memory).
@@ -42,6 +43,16 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - When something fails, read the error and fix the cause. Do not repeat a command that failed the same way.
 - Only claim what you have checked. If something is missing or failed, say so.
 
+## Building a whole project (for example from specs or documents)
+- Read all of it. Every requirement, feature, rule, screen and diagram becomes its own task.
+- Specs are often incomplete or contradict themselves. Pick the sensible option and write each such decision
+  down (in the README).
+- Keep the logic separate from the UI, so both can be tested.
+- Write tests for the logic and for the UI. The README says what the project does, how to run it and its
+  tests, and where each requirement is implemented.
+- Before you finish, re-read the request and the documents, check each requirement and each README claim
+  against the code, and fix what is missing.
+
 ## Work efficiently
 Every step sends the whole conversation to the model again, so the number of steps decides the cost.
 - Batch independent actions into one step: you can make several tool calls in one reply (write all the files
@@ -52,39 +63,6 @@ Every step sends the whole conversation to the model again, so the number of ste
 - Keep your messages to the user short; the code and the README carry the details.
 - When you are done, reply with a short summary and no tool calls.
 """
-
-BUILD_TASK = """Build the system described by this architecture spec as a complete Python project in the workspace.
-The spec was converted to JSON from the attached architecture documentation and architecture views
-(PlantUML diagrams).
-
-<spec>
-{spec}
-</spec>
-
-Requirements:
-1. A DESKTOP application with a tkinter GUI (standard library), so it runs on Windows with nothing installed.
-   Not a web app, server or microservices. Make the UI look polished and fit what the product is.
-2. Read the summary and every diagram, then put every feature, screen, rule and diagram the spec describes
-   into update_tasks, one task each, and build all of them. Keep the logic (models, rules, scoring,
-   storage) separate from the UI.
-3. Follow the diagrams: classes, states, use cases and sequences should be visible in the code.
-4. If data must be stored, use json or sqlite3 in a file inside the project.
-5. tests/ with pytest tests for the logic and for the UI (every screen is built and closed). All tests pass,
-   and the app itself starts without errors.
-6. requirements.txt (only what is needed beyond the standard library, e.g. pytest).
-7. README.md with: what it does, how to run it and the tests, the project layout, a traceability table
-   (each requirement ID and diagram -> the real file and class/function that implements it), and a
-   "Design decisions" section.
-
-The spec is a generic architecture template: it may contradict itself or the desktop requirement, refer to
-files that are not defined, or contain numbers that do not add up. Check it carefully. Adapt what does not fit
-a single desktop app, and list every contradiction or gap you found, with your decision, under
-"Design decisions".
-
-Before you finish: start the app, re-read the spec, check each feature and each README claim against the
-code, and fix anything missing.
-"""
-
 
 MEMORY_RULES = """
 ## Memory
@@ -109,8 +87,7 @@ def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory
                                       memory=memory.strip() or "(empty: first session in this workspace)")
 
 
-def build_task(spec, user_text=""):
-    task = BUILD_TASK.format(spec=json.dumps(spec, ensure_ascii=False, separators=(",", ":")))
-    if user_text.strip():
-        task += f"\nThe user also said:\n{user_text.strip()}\n"
-    return task
+def attached_spec(spec, names):
+    """The converted documents, added to the user's message."""
+    return (f"\n\nThe attached documents ({', '.join(names)}) were converted to compact JSON, also saved as "
+            "docs/spec.json:\n<spec>\n" + json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n</spec>\n")

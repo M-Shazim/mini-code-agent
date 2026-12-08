@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from mini_agent.prompts import build_task, system_prompt
+from mini_agent.prompts import attached_spec, system_prompt
 from mini_agent.runner import Session, find_doc_pair, run_job
 from tests.test_agent import FakeLLM, answer, call, tool_reply
 
@@ -19,9 +19,9 @@ def test_prompts():
     system = system_prompt("/ws", "bubblewrap")
     assert "/ws" in system and "bubblewrap" in system and "Only claim what you have checked" in system
     assert "sandbox" not in system_prompt("/ws", "off")
-    task = build_task({"diagrams": [{"name": "ClassDiagram"}]}, "make it blue")
-    assert '"name":"ClassDiagram"' in task and "Design decisions" in task and "tkinter" in task
-    assert task.endswith("make it blue\n")
+    assert "Building a whole project" in system and "Design decisions" not in system  # general, not one task
+    spec = attached_spec({"diagrams": [{"name": "ClassDiagram"}]}, ["doc.md", "view.md"])
+    assert '"name":"ClassDiagram"' in spec and "doc.md, view.md" in spec
 
 
 def test_find_doc_pair(tmp_path):
@@ -39,14 +39,17 @@ def test_build_from_docs(tmp_path):
         answer("All tests pass."),
     ])
     events = []
-    result = run_job(DOC, VIEW, tmp_path / "ws", llm, ask=lambda q: "run", on_event=lambda k, t: events.append(k))
+    result = run_job(DOC, VIEW, tmp_path / "ws", llm, ask=lambda q: "run", on_event=lambda k, t: events.append(k),
+                     request="Build this as a desktop app.")
     assert result["status"] == "done" and result["turns"] == 3
     ws = tmp_path / "ws"
     assert json.loads((ws / "docs" / "spec.json").read_text())["diagrams"]
     log = next((ws / ".mini_agent").glob("session-*.log")).read_text()
     assert "[start] model fake-model" in log and "[spec] converted" in log and "1 passed" in log
     assert events[:3] == ["start", "spec", "user"]
-    assert "UseCaseDiagram" in llm.seen[0][1]["content"]
+    request = llm.seen[0][1]["content"]
+    assert request.startswith("Build this as a desktop app.") and "UseCaseDiagram" in request
+    assert "tkinter" not in request  # no hidden instructions: only the user's words and the documents
 
 
 def test_chat_with_attachment(tmp_path):
