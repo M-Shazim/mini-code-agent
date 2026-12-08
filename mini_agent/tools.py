@@ -63,10 +63,11 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "update_tasks",
-            "description": "Your task list for the current work. Send the WHOLE list every time; it replaces the "
-                           "old one. Start a multi-step request by listing every requirement as its own specific, "
-                           "checkable task, then mark tasks doing/done as you go. You cannot finish while a task is "
-                           "todo or doing: finish it, or mark it dropped with the reason in note.",
+            "description": "Your task list for the current request. Start a multi-step request by sending tasks: "
+                           "every requirement as its own specific, checkable task (this replaces any old list). "
+                           "Then change single tasks with updates, e.g. [{\"index\": 2, \"status\": \"done\"}], "
+                           "in the same reply as your next real tool call. You cannot finish while a task is todo "
+                           "or doing: finish it, or mark it dropped with the reason in note.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -82,8 +83,19 @@ TOOL_SPECS = [
                             "required": ["title", "status"],
                         },
                     },
+                    "updates": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "index": {"type": "integer", "description": "task number, from 1"},
+                                "status": {"type": "string", "enum": list(TASK_STATES)},
+                                "note": {"type": "string"},
+                            },
+                            "required": ["index", "status"],
+                        },
+                    },
                 },
-                "required": ["tasks"],
             },
         },
     },
@@ -321,9 +333,18 @@ class Tools:
         p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
         return f"edited {path}"
 
-    def update_tasks(self, tasks):
+    def update_tasks(self, tasks=None, updates=None):
+        if tasks is None and updates is not None:
+            tasks = self.read_tasks()
+            if not isinstance(updates, list):
+                raise ToolError("updates must be a list of {index, status, note}")
+            for u in updates:
+                i = u.get("index") if isinstance(u, dict) else None
+                if not isinstance(i, int) or not 1 <= i <= len(tasks):
+                    raise ToolError(f"no task number {i}; the list has {len(tasks)} tasks (send tasks to start one)")
+                tasks[i - 1] = {**tasks[i - 1], "status": u.get("status"), "note": u.get("note", tasks[i - 1].get("note", ""))}
         if not isinstance(tasks, list):
-            raise ToolError("tasks must be a list of {title, status, note}")
+            raise ToolError("send tasks (a list of {title, status, note}) or updates (a list of {index, status})")
         clean = []
         for i, t in enumerate(tasks, 1):
             if not isinstance(t, dict) or not str(t.get("title", "")).strip():
@@ -340,6 +361,9 @@ class Tools:
         counts = {s: sum(t["status"] == s for t in clean) for s in TASK_STATES}
         return (f"saved {len(clean)} tasks: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n)
                 + "\n" + render_tasks(clean))
+
+    def clear_tasks(self):
+        (self.root / TASKS_FILE).unlink(missing_ok=True)
 
     def read_tasks(self):
         try:

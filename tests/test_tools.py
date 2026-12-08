@@ -242,3 +242,12 @@ def test_search_finds_lines_in_the_workspace(tmp_path):
     assert tools.run("search", {"pattern": "score", "path": "notes.md"}) == "notes.md:1: score rules"
     assert tools.run("search", {"pattern": "score("}).startswith("pkg/game.py:2:")  # bad regex: plain text
     assert tools.run("search", {"pattern": "nothing here"}) == "no matches"
+
+
+def test_task_updates_change_single_tasks(tmp_path):
+    tools, out, _ = make(tmp_path)
+    tools.run("update_tasks", {"tasks": [{"title": "A", "status": "todo"}, {"title": "B", "status": "todo"}]})
+    assert "1 todo, 1 done" in tools.run("update_tasks", {"updates": [{"index": 2, "status": "done"}]})
+    assert "no task number 5" in tools.run("update_tasks", {"updates": [{"index": 5, "status": "done"}]})
+    assert "reason" in tools.run("update_tasks", {"updates": [{"index": 1, "status": "dropped"}]})
+    assert [t["status"] for t in tools.read_tasks()] == ["todo", "done"]

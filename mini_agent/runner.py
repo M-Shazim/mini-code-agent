@@ -13,7 +13,7 @@ from mini_agent import sandbox
 from mini_agent.agent import Agent
 from mini_agent.docs_to_json import build_spec
 from mini_agent.prompts import build_task, system_prompt
-from mini_agent.tools import MEMORY_FILE, Tools, render_tasks
+from mini_agent.tools import MEMORY_FILE, Tools
 
 # suggested models per provider; the first is the default. Any other model name can be typed in.
 MODELS = {
@@ -150,6 +150,8 @@ class Session:
 
         if not self.title:
             self.title = (text.strip() or "Build from architecture docs").splitlines()[0][:60]
+        if len(self.agent.messages) == 1:
+            self.tools.clear_tasks()  # a new chat starts a new task list; the memory notes keep the history
         self._event("user", json.dumps({"text": text, "files": attachments}))
         started = time.time()
         self.agent.messages[0] = {"role": "system", "content": self._system_prompt()}
@@ -177,8 +179,7 @@ class Session:
         return result
 
     def _system_prompt(self):
-        return system_prompt(self.workspace, sandbox.mode(), read_memory(self.workspace), MEMORY,
-                             render_tasks(self.tools.read_tasks()))
+        return system_prompt(self.workspace, sandbox.mode(), read_memory(self.workspace), MEMORY)
 
     def _event(self, kind, text):
         with open(self.log_path, "a", encoding="utf-8") as log:

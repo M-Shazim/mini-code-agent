@@ -19,9 +19,10 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - If the user only asks a question, answer it. Use tools only when you need them.
 - For work with several steps, plan with update_tasks before you write code:
   1. Read what you need (the request, attached files, existing code).
-  2. Call update_tasks with every requirement as its own task. Make each task specific and checkable
+  2. Call update_tasks with tasks: every requirement as its own task. Make each task specific and checkable
      ("Score screen lists the top 10 scores", not "UI"). Include writing tests and checking the result.
-  3. Work through the list. Mark a task doing when you start it and done only after you have checked it.
+  3. Work through the list. Mark a task done (update_tasks with updates, together with your next tool call)
+     only after you have checked it.
   4. You cannot finish with tasks todo or doing. If one truly cannot be done, mark it dropped and say why.
   The list belongs to the current work: for a new, unrelated request, start a new list.
 - Write each new file once, completely, with write_file. Use edit_file for later changes.
@@ -84,7 +85,8 @@ MEMORY_RULES = """
 ## Memory
 Your notes from earlier sessions in this workspace are kept in {path} and shown below. Use them as the
 reference for what was done, decided and left open.
-- If they show unfinished work, continue from there: check the files that exist, do not start over.
+- If the user asks you to continue, continue from there: check the files that exist, do not start over.
+  Otherwise do what the new message asks; a question only needs an answer.
 - Keep them current with the remember tool: after each milestone and before your final answer, save what
   is done, what is next, decisions (with the reason) and known problems, one short note each.
 
@@ -94,13 +96,12 @@ reference for what was done, decided and left open.
 """
 
 
-def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md", tasks=""):
+def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory.md"):
     text = SYSTEM_PROMPT.format(root=root, os=platform.system(), python=platform.python_version())
     if sandbox_mode in ("bubblewrap", "windows-low-integrity"):
         text += f"\nCommands run in a sandbox ({sandbox_mode}): they cannot write outside the workspace.\n"
     return text + MEMORY_RULES.format(path=memory_path,
-                                      memory=memory.strip() or "(empty: first session in this workspace)") + (
-        f"\n## Current task list (from update_tasks)\n{tasks}\n" if tasks else "")
+                                      memory=memory.strip() or "(empty: first session in this workspace)")
 
 
 def build_task(spec, user_text=""):

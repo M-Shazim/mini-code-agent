@@ -66,6 +66,7 @@ class Agent:
         task_checks_left = TASK_CHECKS
         reviews_left = 1 if self.review else 0
         changed = []  # files written or edited for this message, in order
+        planned = False  # the task list is only enforced if it was set for this message
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
                 return self._result("stopped", turn - 1, "stopped by user")
@@ -100,7 +101,7 @@ class Agent:
 
             calls = message.get("tool_calls") or []
             if not calls:  # no tool calls means the model thinks it is finished
-                open_tasks = self.tools.open_tasks() if task_checks_left else []
+                open_tasks = self.tools.open_tasks() if task_checks_left and planned else []
                 if open_tasks:
                     task_checks_left -= 1
                     self.on_event("check", f"{len(open_tasks)} task(s) still open, sent back to the agent")
@@ -122,6 +123,7 @@ class Agent:
             for call in calls:
                 name = call["function"]["name"]
                 raw = call["function"].get("arguments") or "{}"
+                planned = planned or name == "update_tasks"
                 if name == "run_command":
                     ran.update(_run_keys(_command_of(raw)))
                 if name in ("write_file", "edit_file"):

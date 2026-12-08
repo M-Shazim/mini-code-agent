@@ -132,3 +132,15 @@ def test_outcome_is_saved_when_the_agent_keeps_no_notes(tmp_path):
     llm = fake([tool_reply(call("list_files", {"path": "."})), answer("Built the app, 12 tests pass.")])
     Session(tmp_path / "ws", llm).send("build it")
     assert "Built the app, 12 tests pass." in read_memory(tmp_path / "ws")
+
+
+def test_a_new_chat_starts_a_new_task_list(tmp_path):
+    ws = tmp_path / "ws"
+    first = Session(ws, fake([tool_reply(call("update_tasks", {"tasks": [{"title": "Old", "status": "todo"}]})),
+                              answer("a"), answer("a"), answer("a"), answer("b")]))
+    first.send("plan")
+    assert first.tools.open_tasks()
+    first.send("and something else")  # same chat: the list stays
+    assert first.tools.open_tasks()
+    Session(ws, fake([answer("ok")])).send("new chat")
+    assert not first.tools.read_tasks()

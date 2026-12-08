@@ -248,3 +248,17 @@ def test_claim_check_skips_usage_lines_and_matches_by_script(tmp_path):
     ])
     assert agent.send("make count.py")["status"] == "done"
     assert not any(k == "check" and t.startswith("checked") for k, t in events)  # count.py already ran
+
+
+def test_old_open_tasks_do_not_block_a_question(tmp_path):
+    agent, _, events = make_agent(tmp_path, [
+        tool_reply(call("update_tasks", {"tasks": [{"title": "Build menu", "status": "todo"}]})),
+        answer("Planned."),
+        answer("Planned."),
+        answer("Planned."),
+        answer("It stores data in SQLite."),
+    ])
+    agent.send("plan the app")  # tasks set in this message: the open one is enforced (sent back twice)
+    assert sum(k == "check" and "still open" in t for k, t in events) == 2
+    result = agent.send("what does it use to store data? just answer")
+    assert result == {**result, "status": "done", "answer": "It stores data in SQLite.", "turns": 1}
