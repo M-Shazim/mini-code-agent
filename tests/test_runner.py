@@ -123,8 +123,10 @@ def test_memory_is_shown_and_stops_are_noted(tmp_path):
     llm2 = fake([answer("continuing")])
     reopened = Session.load(session.chat_id, llm2)
     reopened.send("go on")
-    system = llm2.seen[0][0]["content"]
-    assert "- next: the UI" in system and "stopped early" in system  # the reopened chat sees the new notes
+    sent = llm2.seen[0]
+    assert "- next: the UI" in sent[0]["content"]  # notes from before the chat: in the system prompt
+    assert sent[0] == session.agent.messages[0]  # which did not change, so the provider's cache still fits
+    assert "stopped early" in sent[-1]["content"]  # notes added since come with the new message
 
 
 def test_outcome_is_saved_when_the_agent_keeps_no_notes(tmp_path):

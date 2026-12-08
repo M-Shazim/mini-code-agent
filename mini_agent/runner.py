@@ -89,6 +89,7 @@ class Session:
         self.title = ""
         self.events = []  # (kind, text) shown in the chat, saved so the chat can be reopened
         self.tools = Tools(self.workspace, ask=ask)
+        self.memory_seen = read_memory(self.workspace)  # the notes the model has already been shown
         self.agent = Agent(llm, self.tools, self._system_prompt(),
                            cost_limit=cost_limit, on_event=self._event)
         log_dir = self.workspace / LOG_DIR
@@ -104,8 +105,8 @@ class Session:
         session = cls(data["workspace"], llm, ask=ask, chat_id=chat_id)
         session.title = data["title"]
         session.events = [tuple(e) for e in data["events"]]
-        session.agent.messages = data["messages"]
-        session.agent.messages[0] = {"role": "system", "content": session._system_prompt()}  # current memory
+        session.agent.messages = data["messages"]  # system prompt unchanged, so the provider's cache still fits
+        session.memory_seen = data.get("memory_seen", "")
         session.agent.cost = data["cost"]
         session.on_event = on_event
         return session
@@ -113,7 +114,7 @@ class Session:
     def save(self):
         data = {"id": self.chat_id, "title": self.title, "workspace": str(self.workspace),
                 "model": self.llm.model, "updated": time.time(), "cost": self.agent.cost,
-                "messages": self.agent.messages, "events": self.events}
+                "messages": self.agent.messages, "events": self.events, "memory_seen": self.memory_seen}
         path = chats_dir() / f"{self.chat_id}.json"
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -154,8 +155,14 @@ class Session:
             self.tools.clear_tasks()  # a new chat starts a new task list; the memory notes keep the history
         self._event("user", json.dumps({"text": text, "files": attachments}))
         started = time.time()
-        self.agent.messages[0] = {"role": "system", "content": self._system_prompt()}
         notes_before = read_memory(self.workspace)
+        if len(self.agent.messages) == 1:
+            self.agent.messages[0] = {"role": "system", "content": self._system_prompt()}
+        elif notes_before != self.memory_seen:
+            # keep the system prompt fixed (prompt caching) and pass new notes with the message instead
+            new = notes_before[len(self.memory_seen):] if notes_before.startswith(self.memory_seen) else notes_before
+            message += f"\n\n[memory notes added since this chat started]\n{new.strip()}"
+        self.memory_seen = notes_before
         try:
             result = self.agent.send(message)
         except Exception as e:
