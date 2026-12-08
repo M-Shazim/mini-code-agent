@@ -88,15 +88,36 @@ def is_python(program):
 
 def install(root):
     if sys.platform == "win32":
-        # in the Low integrity sandbox the inherited stdin handle cannot be duplicated, so subprocess
-        # fails with "WinError 6 The handle is invalid"; give the program its own null stdin instead
-        try:
-            os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
-        except OSError:
-            pass
+        children_get_current_std_fds()
     sys.addaudithook(make_hook(root))
     if os.environ.get("MINI_AGENT_GUI_PROBE"):
         install_gui_probe(json.loads(os.environ["MINI_AGENT_GUI_PROBE"]))
+
+
+def children_get_current_std_fds():
+    """Windows: a child started with stdin/stdout/stderr left as None gets the process's standard
+    handles, which go stale once fd 0-2 are redirected with dup2 (pytest does this to capture output),
+    so subprocess fails with "WinError 6 The handle is invalid". Pass the current fds instead, which
+    is what happens on Linux anyway."""
+    import subprocess
+    original = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        if len(args) <= 3:  # stdin/stdout/stderr were not given by position
+            for fd, name in enumerate(("stdin", "stdout", "stderr")):
+                if kwargs.get(name) is None and _fd_open(fd):
+                    kwargs[name] = fd
+        original(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = init
+
+
+def _fd_open(fd):
+    try:
+        os.fstat(fd)
+        return True
+    except OSError:
+        return False
 
 
 # ---------------- GUI probe: let the agent see what a tkinter window really shows ----------------

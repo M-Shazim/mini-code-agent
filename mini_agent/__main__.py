@@ -35,13 +35,15 @@ def self_test():
                                        "def test_child_python_with_captured_output():\n"
                                        "    r = subprocess.run([sys.executable, '-c', 'print(42)'], capture_output=True, text=True)\n"
                                        "    assert r.stdout.strip() == '42', r.stderr\n"
+                                       "def test_child_python_without_capture():\n"
+                                       "    assert subprocess.run([sys.executable, '-c', 'pass']).returncode == 0\n"
                                        "def test_outside_write_is_blocked(tmp_path):\n"
                                        "    r = subprocess.run([sys.executable, '-c', 'open(r\"' + __import__('os').path.expanduser('~') + "
                                        "'/mini_agent_escape.txt\", \"w\")'], capture_output=True, text=True)\n"
                                        "    assert r.returncode != 0, r.stdout + r.stderr\n")
         result = tools.run_command("pytest -q")
         print(f"sandbox: {sandbox.mode()}\n{result}")
-        ok = result.startswith("exit code 0") and "3 passed" in result
+        ok = result.startswith("exit code 0") and "4 passed" in result
         if sys.platform == "win32" and sandbox.mode() != "windows-low-integrity":
             print("the Windows sandbox could not start (see the reason above)")
             ok = False

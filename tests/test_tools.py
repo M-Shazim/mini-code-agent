@@ -352,3 +352,13 @@ def test_second_list_for_the_same_message_keeps_finished_tasks(tmp_path):
     t.listed = False  # a new message: a new list replaces the old one
     t.update_tasks(tasks=[{"title": "Other work", "status": "todo"}])
     assert [x["title"] for x in t.read_tasks()] == ["Other work"]
+
+
+def test_children_get_current_std_fds(monkeypatch):
+    import subprocess
+    from mini_agent import guard
+    seen = {}
+    monkeypatch.setattr(subprocess.Popen, "__init__", lambda self, *a, **kw: seen.update(kw))
+    guard.children_get_current_std_fds()
+    subprocess.Popen(["x"], stdout=subprocess.PIPE)
+    assert seen["stdin"] == 0 and seen["stdout"] == subprocess.PIPE and seen["stderr"] == 2
