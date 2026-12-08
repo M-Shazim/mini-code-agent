@@ -1,0 +1,50 @@
+[
+ {
+  "task": "cli_wordstats",
+  "passed": 9,
+  "total": 9,
+  "status": "done",
+  "turns": 11,
+  "tools": 15,
+  "app_checks": 1,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0743,
+  "seconds": 230,
+  "tokens_input": 75946,
+  "tokens_cached": 68608,
+  "tokens_output": 15558
+ },
+ {
+  "task": "quiz_gui",
+  "passed": 8,
+  "total": 8,
+  "status": "done",
+  "turns": 16,
+  "tools": 14,
+  "app_checks": 1,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0721,
+  "seconds": 239,
+  "tokens_input": 109923,
+  "tokens_cached": 100608,
+  "tokens_output": 13981
+ },
+ {
+  "task": "spec_library",
+  "passed": 9,
+  "total": 9,
+  "status": "done",
+  "turns": 8,
+  "tools": 7,
+  "app_checks": 1,
+  "review_rounds": 0,
+  "tool_errors": 0,
+  "cost": 0.0589,
+  "seconds": 182,
+  "tokens_input": 48067,
+  "tokens_cached": 40832,
+  "tokens_output": 12014
+ }
+]
