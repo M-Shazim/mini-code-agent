@@ -1,7 +1,8 @@
 """python -m mini_agent             -> desktop window (also what the .exe does on double-click)
 python -m mini_agent --tui           -> terminal UI
 python -m mini_agent DOC VIEW -o OUT -> command line run
-app --python ARGS                    -> run Python code with the guard (how the .exe runs the agent's code)"""
+app --python ARGS                    -> run Python code with the guard (how the .exe runs the agent's code)
+app --self-test                      -> check this PC can run the agent's code (sandbox, Python, pytest)"""
 import argparse
 import os
 import sys
@@ -22,6 +23,26 @@ def ask_terminal(question):
     return {"o": "once", "a": "run"}.get(answer[:1], "deny")
 
 
+def self_test():
+    """Check this PC can run the agent's code: the sandbox, Python, pytest and the guard. No model needed."""
+    import tempfile
+    from mini_agent import sandbox
+    from mini_agent.tools import Tools
+    with tempfile.TemporaryDirectory() as folder:
+        tools = Tools(folder, ask=lambda question: "run")
+        tools.write_file("test_ok.py", "import sqlite3, subprocess, sys, tkinter\n"
+                                       "def test_math():\n    assert 1 + 1 == 2\n"
+                                       "def test_outside_write_is_blocked(tmp_path):\n"
+                                       "    r = subprocess.run([sys.executable, '-c', 'open(r\"' + __import__('os').path.expanduser('~') + "
+                                       "'/mini_agent_escape.txt\", \"w\")'], capture_output=True, text=True)\n"
+                                       "    assert r.returncode != 0, r.stdout + r.stderr\n")
+        result = tools.run_command("pytest -q")
+        print(f"sandbox: {sandbox.mode()}\n{result}")
+        ok = result.startswith("exit code 0") and "2 passed" in result
+        print("SELF-TEST", "PASSED" if ok else "FAILED")
+        return 0 if ok else 1
+
+
 def main():
     if sys.argv[1:2] == ["--python"] or (getattr(sys, "frozen", False) and os.environ.get("MINI_AGENT_ROOT")):
         # the frozen .exe acting as "python" for the agent's commands: run_command starts it with the
@@ -30,6 +51,8 @@ def main():
         guard.install(os.environ.get("MINI_AGENT_ROOT") or os.getcwd())
         args = sys.argv[2:] if sys.argv[1:2] == ["--python"] else sys.argv[1:]
         sys.exit(guard.run(args))
+    if sys.argv[1:2] == ["--self-test"]:
+        sys.exit(self_test())
     if len(sys.argv) == 1:
         from mini_agent import gui
         load_env()
