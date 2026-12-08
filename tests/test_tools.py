@@ -283,3 +283,12 @@ def test_inspect_gui_reports_widgets_cut_off_by_a_small_window(tmp_path):
         "root.mainloop()\n")
     result = tools.run("run_command", {"command": "python app.py", "inspect_gui": True})
     assert "NOT SHOWN" in result and "Button 'Start'" in result.split("NOT SHOWN")[1]
+
+
+def test_task_habits_from_other_tools_are_understood(tmp_path):
+    tools, out, _ = make(tmp_path)
+    assert "saved 2 tasks" in tools.run("update_tasks", {"tasks": [{"title": "A", "status": "in_progress"},
+                                                                   {"title": "B", "status": "pending"}]})
+    tools.run("update_tasks", {"tasks": [{"id": 1, "status": "completed"}]})  # an update sent as tasks
+    tools.run("update_tasks", {"updates": [{"index": "2", "status": "cancelled", "note": "not needed"}]})
+    assert [(t["title"], t["status"]) for t in tools.read_tasks()] == [("A", "done"), ("B", "dropped")]

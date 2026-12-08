@@ -28,6 +28,10 @@ COMMAND_TIMEOUT = 120    # seconds
 MEMORY_FILE = ".mini_agent/memory.md"  # the agent's notes about this workspace
 TASKS_FILE = ".mini_agent/tasks.json"  # the task list for the current piece of work
 TASK_STATES = {"todo": "[ ]", "doing": "[~]", "done": "[x]", "dropped": "[-]"}
+# names other task tools use, accepted so a model's habit does not cost a step
+STATUS_ALIASES = {"pending": "todo", "not_started": "todo", "in_progress": "doing", "in-progress": "doing",
+                  "active": "doing", "completed": "done", "complete": "done", "finished": "done",
+                  "cancelled": "dropped", "canceled": "dropped", "skipped": "dropped"}
 
 
 def render_tasks(tasks):
@@ -351,12 +355,20 @@ class Tools:
         return f"edited {path}"
 
     def update_tasks(self, tasks=None, updates=None):
+        old = self.read_tasks()
+        if isinstance(tasks, list) and old and tasks and all(
+                isinstance(t, dict) and not t.get("title") and (t.get("index") or t.get("id")) for t in tasks):
+            updates, tasks = [{**t, "index": t.get("index") or t.get("id")} for t in tasks], None  # meant updates
+        for item in (tasks or []) + (updates or []):
+            if isinstance(item, dict) and str(item.get("status", "")).lower() in STATUS_ALIASES:
+                item["status"] = STATUS_ALIASES[str(item["status"]).lower()]
         if tasks is None and updates is not None:
             tasks = self.read_tasks()
             if not isinstance(updates, list):
                 raise ToolError("updates must be a list of {index, status, note}")
             for u in updates:
                 i = u.get("index") if isinstance(u, dict) else None
+                i = int(i) if isinstance(i, str) and i.isdigit() else i
                 if not isinstance(i, int) or not 1 <= i <= len(tasks):
                     raise ToolError(f"no task number {i}; the list has {len(tasks)} tasks (send tasks to start one)")
                 tasks[i - 1] = {**tasks[i - 1], "status": u.get("status"), "note": u.get("note", tasks[i - 1].get("note", ""))}
