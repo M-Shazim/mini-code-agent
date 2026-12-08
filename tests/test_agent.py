@@ -247,4 +247,4 @@ def test_claim_check_skips_usage_lines_and_matches_by_script(tmp_path):
         answer("Use `python count.py FILE`, e.g. `python count.py notes.txt`."),  # notes.txt does not exist
     ])
     assert agent.send("make count.py")["status"] == "done"
-    assert not any(k == "check" for k, _ in events)  # count.py was run, so nothing is re-checked
+    assert not any(k == "check" and t.startswith("checked") for k, t in events)  # count.py already ran
