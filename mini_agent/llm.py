@@ -20,13 +20,16 @@ PROVIDERS = {
 }
 
 # deepseek-v4-pro peak prices, USD per 1M tokens (api-docs.deepseek.com, checked 7 Dec 2026).
-# Off-peak is half price. OpenRouter reports the exact cost itself, so these are only for DeepSeek.
+# Off-peak is half price, but the budget always counts the peak price: the count may be too high, never too
+# low, so the cost limit holds even if the off-peak hours change. OpenRouter reports the exact cost itself.
 PRICE = {"cache_hit": 0.044, "cache_miss": 1.32, "output": 3.96}
 PEAK_HOURS_UTC = [(1, 4), (6, 10)]  # Mon-Fri only
 
 RETRY_CODES = {429, 500, 502, 503, 504}
 RETRIES = 3
-TIMEOUT = 300  # seconds; thinking replies can be slow
+TIMEOUT = 600  # seconds; thinking replies can be slow
+# a request that timed out may still have been billed, so it is never sent again on a paid provider
+PAID = {"deepseek", "openrouter", "freemodel"}
 MAX_TOKENS = 32_000  # per reply (thinking + answer); without it OpenRouter reserves credit for 131K
 
 
@@ -45,14 +48,14 @@ def cached_tokens(usage):
     return usage.get("prompt_cache_hit_tokens") or details.get("cached_tokens") or 0
 
 
-def deepseek_cost(usage, now=None):
-    """Dollar cost of one call from DeepSeek's usage numbers."""
+def deepseek_cost(usage):
+    """Dollar cost of one call from DeepSeek's usage numbers, at the peak price (an upper bound)."""
     prompt = usage.get("prompt_tokens", 0)
     hit = usage.get("prompt_cache_hit_tokens", 0)
     miss = usage.get("prompt_cache_miss_tokens", prompt - hit)
     out = usage.get("completion_tokens", 0)  # includes thinking tokens
     cost = (hit * PRICE["cache_hit"] + miss * PRICE["cache_miss"] + out * PRICE["output"]) / 1_000_000
-    return cost if is_peak(now) else cost / 2
+    return cost
 
 
 class LLM:
@@ -118,6 +121,10 @@ class LLM:
                 if e.code not in RETRY_CODES or attempt == RETRIES:
                     raise LLMError(f"HTTP {e.code}: {detail}")
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                timed_out = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
+                if timed_out and self.provider in PAID:
+                    raise LLMError(f"no reply after {TIMEOUT}s; not sent again, since the provider may have billed "
+                                   "it already. The chat is saved: send 'continue' to go on.")
                 if attempt == RETRIES:
                     raise LLMError(f"network error: {e}")
             time.sleep(2 ** (attempt + 1))  # 2, 4, 8 seconds

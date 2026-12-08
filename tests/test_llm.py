@@ -47,10 +47,9 @@ def test_peak_hours():
 
 def test_deepseek_cost():
     usage = {"prompt_tokens": 1_000_000, "prompt_cache_hit_tokens": 0, "completion_tokens": 1_000_000}
-    assert deepseek_cost(usage, PEAK) == pytest.approx(1.32 + 3.96)
-    assert deepseek_cost(usage, OFF_PEAK) == pytest.approx((1.32 + 3.96) / 2)
+    assert deepseek_cost(usage) == pytest.approx(1.32 + 3.96)  # always the peak price: never too low
     cached = {"prompt_tokens": 1_000_000, "prompt_cache_hit_tokens": 1_000_000, "completion_tokens": 0}
-    assert deepseek_cost(cached, PEAK) == pytest.approx(0.044)
+    assert deepseek_cost(cached) == pytest.approx(0.044)
 
 
 def test_chat_keeps_reasoning_and_uses_openrouter_cost(monkeypatch):
@@ -135,3 +134,16 @@ def test_cached_tokens_from_either_provider_style():
     assert llm.cached_tokens({"prompt_cache_hit_tokens": 7}) == 7
     assert llm.cached_tokens({"prompt_tokens_details": {"cached_tokens": 5}}) == 5
     assert llm.cached_tokens({"prompt_tokens": 9}) == 0
+
+
+def test_timed_out_paid_request_is_not_sent_again(monkeypatch):
+    calls = []
+
+    def slow(req, timeout):
+        calls.append(1)
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", slow)
+    with pytest.raises(LLMError, match="not sent again"):
+        LLM("k", "deepseek").chat([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
