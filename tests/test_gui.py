@@ -81,3 +81,24 @@ def test_popup_waits_for_the_answer(tmp_path, monkeypatch):
     assert gui.confirm(win, "Delete this chat?", "text", "Delete", "danger") is True
     QTimer.singleShot(50, lambda: win.findChild(gui.Dialog).reject())
     assert gui.confirm(win, "Delete this chat?", "text") is False
+
+
+def test_permission_popup_ignores_clicks_right_after_it_appears(tmp_path, monkeypatch):
+    import queue
+    from PySide6.QtCore import QTimer
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(gui, "QSettings", lambda *a: QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    monkeypatch.setattr(gui, "list_models", lambda *a: [])
+    win = gui.MainWindow()
+    reply = queue.Queue()
+    clicks = []
+
+    def click(button_index):
+        d = win.findChild(gui.Dialog)
+        clicks.append(d.buttons[button_index].isEnabled())
+        d.buttons[button_index].click()
+
+    QTimer.singleShot(50, lambda: click(0))   # "Deny" too soon: ignored
+    QTimer.singleShot(900, lambda: click(1))  # "Allow once" after the pop-up settled
+    win.on_ask("The agent wants to run:\npytest -q", reply)
+    assert clicks == [False, True] and reply.get_nowait() == "once"

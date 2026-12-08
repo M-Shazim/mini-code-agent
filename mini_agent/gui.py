@@ -196,8 +196,12 @@ class Dialog(QFrame):
     drawing it ourselves keeps it centred everywhere. exec() waits like QDialog.exec().
     """
 
-    def __init__(self, parent, title, text="", width=440):
+    def __init__(self, parent, title, text="", width=440, arm_ms=0):
+        """arm_ms: buttons only work this long after the card appears, so a click meant for the window
+        behind it cannot answer a question that just popped up (and a click outside does not cancel)."""
         self.host = parent.window()
+        self.arm_ms = arm_ms
+        self.buttons = []
         super().__init__(self.host, objectName="backdrop")
         self.setAttribute(Qt.WA_StyledBackground)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -232,11 +236,16 @@ class Dialog(QFrame):
             b = button(text, style)
             b.clicked.connect(lambda _=False, v=value: self.finish(v))
             row.addWidget(b)
+            self.buttons.append(b)
         self.default = b
         self.body.addSpacing(6)
         self.body.addLayout(row)
 
     def exec(self):
+        if self.arm_ms:
+            for b in self.buttons:
+                b.setEnabled(False)
+            QTimer.singleShot(self.arm_ms, lambda: [b.setEnabled(True) for b in self.buttons])
         self.setGeometry(self.host.rect())
         self.show()
         self.raise_()
@@ -255,7 +264,7 @@ class Dialog(QFrame):
             super().keyPressEvent(e)
 
     def mousePressEvent(self, e):
-        if not self.card.geometry().contains(e.position().toPoint()):
+        if not self.arm_ms and not self.card.geometry().contains(e.position().toPoint()):
             self.reject()  # a click outside the card cancels
 
     def accept(self):
@@ -971,7 +980,7 @@ class MainWindow(QMainWindow):
         return reply.get()
 
     def on_ask(self, question, reply):
-        d = Dialog(self, "Allow this?", question, width=500)
+        d = Dialog(self, "Allow this?", question, width=500, arm_ms=600)
         d.add_buttons(("Deny", "deny", None), ("Allow once", "once", None), ("Allow for this chat", "run", "primary"))
         d.exec()
         reply.put(d.choice or "deny")
