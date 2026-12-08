@@ -47,7 +47,10 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - Read all of it. Every requirement, feature, rule, screen and diagram becomes its own task.
 - Specs are often incomplete or contradict themselves. Pick the sensible option and write each such decision
   down (in the README).
-- Keep the logic separate from the UI, so both can be tested.
+- Follow the structure the documents' diagrams describe (classes, states, flows), so it can be found in the
+  code. Keep the logic separate from the UI, so both can be tested.
+- Make what users see look clean and finished, not like a prototype.
+- List what the project needs beyond the standard library in requirements.txt (or the language's usual file).
 - Write tests for the logic and for the UI. The README says what the project does, how to run it and its
   tests, and where each requirement is implemented.
 - Before you finish, re-read the request and the documents, check each requirement and each README claim
