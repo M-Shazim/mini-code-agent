@@ -19,6 +19,7 @@ COMPACT_AT = 60_000
 KEEP_RECENT = 12   # newest messages are never shrunk
 BIG = 1_500        # characters; shorter tool results and arguments are left alone
 WARN_AT = 0.7      # share of the budget at which the agent is told to wrap up
+MIN_TURNS_FOR_CHECKS = 3  # the end-of-work checks only run if the agent has this many turns left to act
 # output that means the sandbox stopped a claimed command, not a bug in the agent's code
 NOT_CHECKABLE = ("blocked by agent guard", "Temporary failure in name resolution", "Network is unreachable",
                  "No module named pip")
@@ -67,13 +68,14 @@ class Agent:
         reviews_left = 1 if self.review else 0
         changed = []  # files written or edited for this message, in order
         planned = False  # the task list is only enforced if it was set for this message
+        last_text = ""  # the agent's latest message, kept as the answer even if the run stops early
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
-                return self._result("stopped", turn - 1, "stopped by user")
+                return self._result("stopped", turn - 1, _with_last("stopped by user", last_text))
             # stop before a call that could push us over the limit
             if self.cost + self.biggest_call > self.cost_limit:
-                return self._result("budget", turn - 1,
-                                    f"stopped at ${self.cost:.4f}: the next call could pass ${self.cost_limit:.2f}")
+                return self._result("budget", turn - 1, _with_last(
+                    f"stopped at ${self.cost:.4f}: the next call could pass ${self.cost_limit:.2f}", last_text))
 
             if self.last_prompt > self.compact_at:
                 self._compact()
@@ -98,9 +100,13 @@ class Agent:
                 self.on_event("thinking", thinking)
             if message.get("content"):
                 self.on_event("assistant", message["content"])
+                last_text = message["content"]
 
             calls = message.get("tool_calls") or []
             if not calls:  # no tool calls means the model thinks it is finished
+                if self.max_turns - turn < MIN_TURNS_FOR_CHECKS or self.cost + 2 * self.biggest_call > self.cost_limit:
+                    # too little left to act on a check: keep this answer rather than lose it to a stop
+                    return self._result("done", turn, message.get("content", ""))
                 open_tasks = self.tools.open_tasks() if task_checks_left and planned else []
                 if open_tasks:
                     task_checks_left -= 1
@@ -133,7 +139,7 @@ class Agent:
                 result = self._run_tool(name, raw)
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
 
-        return self._result("max_turns", self.max_turns, f"stopped after {self.max_turns} turns")
+        return self._result("max_turns", self.max_turns, _with_last(f"stopped after {self.max_turns} turns", last_text))
 
     def _run_tool(self, name, raw_args):
         try:
@@ -224,6 +230,10 @@ class Agent:
     def _result(self, status, turns, answer):
         self.on_event("end", f"{status} after {turns} turns, total ${self.cost:.4f}")
         return {"status": status, "turns": turns, "cost": round(self.cost, 6), "answer": answer}
+
+
+def _with_last(reason, last_text):
+    return f"{reason}. The agent's last message:\n\n{last_text}" if last_text else reason
 
 
 def _short(args):

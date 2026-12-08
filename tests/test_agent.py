@@ -262,3 +262,20 @@ def test_old_open_tasks_do_not_block_a_question(tmp_path):
     assert sum(k == "check" and "still open" in t for k, t in events) == 2
     result = agent.send("what does it use to store data? just answer")
     assert result == {**result, "status": "done", "answer": "It stores data in SQLite.", "turns": 1}
+
+
+def test_a_good_answer_near_the_end_is_kept(tmp_path):
+    replies = [tool_reply(call("write_file", {"path": "a.py", "content": "x = 1\n"})), answer("Fixed, 5 tests pass.")]
+    agent, llm, events = make_agent(tmp_path, replies, reviews=["1. invent an edge case"])
+    agent.max_turns = 3  # one turn left after the answer: no room to act on a review
+    result = agent.send("fix it")
+    assert result["status"] == "done" and result["answer"] == "Fixed, 5 tests pass."
+    assert not llm.reviewed
+
+
+def test_a_stopped_run_keeps_the_last_message(tmp_path):
+    agent, _, _ = make_agent(tmp_path, [{"role": "assistant", "content": "Half done: models written.",
+                                         "tool_calls": [call("list_files", {})]}])
+    agent.max_turns = 1
+    result = agent.send("build it")
+    assert result["status"] == "max_turns" and result["answer"].endswith("Half done: models written.")
