@@ -32,13 +32,16 @@ def self_test():
         tools = Tools(folder, ask=lambda question: "run")
         tools.write_file("test_ok.py", "import sqlite3, subprocess, sys, tkinter\n"
                                        "def test_math():\n    assert 1 + 1 == 2\n"
+                                       "def test_child_python_with_captured_output():\n"
+                                       "    r = subprocess.run([sys.executable, '-c', 'print(42)'], capture_output=True, text=True)\n"
+                                       "    assert r.stdout.strip() == '42', r.stderr\n"
                                        "def test_outside_write_is_blocked(tmp_path):\n"
                                        "    r = subprocess.run([sys.executable, '-c', 'open(r\"' + __import__('os').path.expanduser('~') + "
                                        "'/mini_agent_escape.txt\", \"w\")'], capture_output=True, text=True)\n"
                                        "    assert r.returncode != 0, r.stdout + r.stderr\n")
         result = tools.run_command("pytest -q")
         print(f"sandbox: {sandbox.mode()}\n{result}")
-        ok = result.startswith("exit code 0") and "2 passed" in result
+        ok = result.startswith("exit code 0") and "3 passed" in result
         if sys.platform == "win32" and sandbox.mode() != "windows-low-integrity":
             print("the Windows sandbox could not start (see the reason above)")
             ok = False

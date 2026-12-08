@@ -84,6 +84,13 @@ def is_python(program):
 
 
 def install(root):
+    if sys.platform == "win32":
+        # in the Low integrity sandbox the inherited stdin handle cannot be duplicated, so subprocess
+        # fails with "WinError 6 The handle is invalid"; give the program its own null stdin instead
+        try:
+            os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+        except OSError:
+            pass
     sys.addaudithook(make_hook(root))
     if os.environ.get("MINI_AGENT_GUI_PROBE"):
         install_gui_probe(json.loads(os.environ["MINI_AGENT_GUI_PROBE"]))
