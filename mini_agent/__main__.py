@@ -39,6 +39,9 @@ def self_test():
         result = tools.run_command("pytest -q")
         print(f"sandbox: {sandbox.mode()}\n{result}")
         ok = result.startswith("exit code 0") and "2 passed" in result
+        if sys.platform == "win32" and sandbox.mode() != "windows-low-integrity":
+            print("the Windows sandbox could not start (see the reason above)")
+            ok = False
         print("SELF-TEST", "PASSED" if ok else "FAILED")
         return 0 if ok else 1
 

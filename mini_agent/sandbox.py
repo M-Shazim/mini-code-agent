@@ -112,8 +112,6 @@ def _windows_low(args, cwd, timeout, env):
 
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     a32 = ctypes.WinDLL("advapi32", use_last_error=True)
-    k32.GetCurrentProcess.restype = W.HANDLE  # handles are pointer-sized, not int
-    k32.CreateJobObjectW.restype = W.HANDLE
 
     class SID_AND_ATTRIBUTES(ctypes.Structure):
         _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", W.DWORD)]
@@ -140,6 +138,30 @@ def _windows_low(args, cwd, timeout, env):
         _fields_ = [("Basic", BASIC_LIMITS), ("IoInfo", ctypes.c_uint64 * 6),
                     ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
                     ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    # every handle and pointer is 64-bit: without these declarations ctypes passes them as 32-bit int
+    P, H, D, B = ctypes.c_void_p, W.HANDLE, W.DWORD, W.BOOL
+    for dll, name, res, args in [
+        (k32, "GetCurrentProcess", H, []),
+        (k32, "CreateJobObjectW", H, [P, W.LPCWSTR]),
+        (k32, "SetInformationJobObject", B, [H, ctypes.c_int, P, D]),
+        (k32, "AssignProcessToJobObject", B, [H, H]),
+        (k32, "TerminateJobObject", B, [H, W.UINT]),
+        (k32, "ResumeThread", D, [H]),
+        (k32, "WaitForSingleObject", D, [H, D]),
+        (k32, "GetExitCodeProcess", B, [H, ctypes.POINTER(D)]),
+        (k32, "CloseHandle", B, [H]),
+        (k32, "LocalFree", P, [P]),
+        (a32, "OpenProcessToken", B, [H, D, ctypes.POINTER(H)]),
+        (a32, "DuplicateTokenEx", B, [H, D, P, ctypes.c_int, ctypes.c_int, ctypes.POINTER(H)]),
+        (a32, "ConvertStringSidToSidW", B, [W.LPCWSTR, ctypes.POINTER(P)]),
+        (a32, "GetLengthSid", D, [P]),
+        (a32, "SetTokenInformation", B, [H, ctypes.c_int, P, D]),
+        (a32, "CreateProcessAsUserW", B, [H, W.LPCWSTR, W.LPWSTR, P, P, B, D, P, W.LPCWSTR,
+                                          ctypes.POINTER(STARTUPINFO), ctypes.POINTER(PROCESS_INFORMATION)]),
+    ]:
+        getattr(dll, name).restype = res
+        getattr(dll, name).argtypes = args
 
     mark_low(cwd)  # cheap, and keeps files created since the last run writable
 
