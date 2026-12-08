@@ -141,7 +141,7 @@ def _windows_low(args, cwd, timeout, env):
 
     # every handle and pointer is 64-bit: without these declarations ctypes passes them as 32-bit int
     P, H, D, B = ctypes.c_void_p, W.HANDLE, W.DWORD, W.BOOL
-    for dll, name, res, args in [
+    for dll, name, restype, argtypes in [
         (k32, "GetCurrentProcess", H, []),
         (k32, "CreateJobObjectW", H, [P, W.LPCWSTR]),
         (k32, "SetInformationJobObject", B, [H, ctypes.c_int, P, D]),
@@ -160,8 +160,8 @@ def _windows_low(args, cwd, timeout, env):
         (a32, "CreateProcessAsUserW", B, [H, W.LPCWSTR, W.LPWSTR, P, P, B, D, P, W.LPCWSTR,
                                           ctypes.POINTER(STARTUPINFO), ctypes.POINTER(PROCESS_INFORMATION)]),
     ]:
-        getattr(dll, name).restype = res
-        getattr(dll, name).argtypes = args
+        getattr(dll, name).restype = restype
+        getattr(dll, name).argtypes = argtypes
 
     mark_low(cwd)  # cheap, and keeps files created since the last run writable
 
