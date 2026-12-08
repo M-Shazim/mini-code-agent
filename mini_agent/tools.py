@@ -120,7 +120,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "list_files",
-            "description": "List files under a folder (recursive). Paths are relative to the output folder.",
+            "description": "List files under a folder (recursive). Paths are relative to the workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string", "description": "Folder to list, default '.'"}},
@@ -145,7 +145,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Create or overwrite a file inside the output folder. Missing folders are created.",
+            "description": "Create or overwrite a file inside the workspace. Missing folders are created.",
             "parameters": {
                 "type": "object",
                 "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -184,7 +184,7 @@ TOOL_SPECS = [
                 "properties": {
                     "command": {"type": "string"},
                     "timeout": {"type": "integer", "description": f"seconds, default and max {COMMAND_TIMEOUT}; "
-                                                                  "use about 10 to check a GUI app starts"},
+                                                                  "use about 10 for a server; for a tkinter app use inspect_gui"},
                     "inspect_gui": {"type": "boolean", "description": (
                         "for a command that starts a tkinter app: about 1.5 s after the window opens, print "
                         "every visible widget (type, text, position, size), then close the app. Hidden widgets "
