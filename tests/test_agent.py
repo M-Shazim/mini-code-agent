@@ -282,3 +282,11 @@ def test_a_stopped_run_keeps_the_last_message(tmp_path):
     agent.max_turns = 1
     result = agent.send("build it")
     assert result["status"] == "max_turns" and result["answer"].endswith("Half done: models written.")
+
+
+def test_tool_call_without_an_id_still_works(tmp_path):
+    no_id = {"type": "function", "function": {"name": "list_files", "arguments": "{}"}}
+    agent, llm, _ = make_agent(tmp_path, [tool_reply(no_id), answer("listed")])
+    assert agent.send("list")["status"] == "done"
+    sent = llm.seen[-1]
+    assert sent[-2]["tool_calls"][0]["id"] == sent[-1]["tool_call_id"] == "call_1_0"

@@ -262,3 +262,10 @@ def test_big_files_are_read_in_parts(tmp_path):
     assert part.splitlines()[0] == "[lines 400-402 of 600]" and part.splitlines()[1].startswith("line_400 =")
     assert "showed" in part and len(part.splitlines()) == 5
     assert tools.run("read_file", {"path": "big.py", "start_line": 900}) == "[the file has 600 lines]"
+
+
+def test_search_outside_the_workspace_after_permission(tmp_path):
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "notes.md").write_text("find me\n")
+    tools, out, _ = make(tmp_path, "run")
+    assert tools.run("search", {"pattern": "find", "path": str(tmp_path / "other")}).endswith("notes.md:1: find me")

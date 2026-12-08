@@ -296,13 +296,13 @@ class Tools:
         files = [base] if base.is_file() else sorted(base.rglob("*"))
         hits = []
         for f in files:
-            if not f.is_file() or any(part in SKIP_DIRS for part in f.relative_to(self.root).parts):
+            if not f.is_file() or any(part in SKIP_DIRS for part in f.relative_to(base if base.is_dir() else base.parent).parts):
                 continue
             try:
                 lines = f.read_text(encoding="utf-8").splitlines()
             except (UnicodeDecodeError, OSError):
                 continue  # binary or unreadable file
-            name = str(f.relative_to(self.root)).replace("\\", "/")
+            name = str(f.relative_to(self.root) if self.inside(f) else f).replace("\\", "/")
             for number, line in enumerate(lines, 1):
                 if regex.search(line):
                     hits.append(f"{name}:{number}: {line.strip()[:200]}")

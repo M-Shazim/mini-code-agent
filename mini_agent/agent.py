@@ -134,7 +134,8 @@ class Agent:
                         continue
                 return self._result("done", turn, message.get("content", ""))
 
-            for call in calls:
+            for number, call in enumerate(calls):
+                call.setdefault("id", f"call_{turn}_{number}")  # some providers leave it out; replies need one
                 name = call["function"]["name"]
                 raw = call["function"].get("arguments") or "{}"
                 planned = planned or name == "update_tasks"
@@ -228,8 +229,10 @@ class Agent:
                 text = m["content"]
                 m["content"] = text[:600] + f"\n...[{len(text):,} chars cut to save context; run the tool again if needed]"
             if m.get("role") == "assistant":
-                if len(m.get("reasoning_content") or "") > 500:
-                    m["reasoning_content"] = m["reasoning_content"][:500] + " ...[cut]"
+                for key in ("reasoning_content", "reasoning"):  # DeepSeek / OpenRouter names for the thinking
+                    if len(m.get(key) or "") > 500:
+                        m[key] = m[key][:500] + " ...[cut]"
+                m.pop("reasoning_details", None)  # OpenRouter's structured copy of the same thinking
                 for call in m.get("tool_calls") or []:
                     call["function"]["arguments"] = _shrink_args(call["function"].get("arguments") or "{}")
         self.compacted_upto = end
