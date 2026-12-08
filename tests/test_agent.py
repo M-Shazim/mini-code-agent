@@ -290,3 +290,26 @@ def test_tool_call_without_an_id_still_works(tmp_path):
     assert agent.send("list")["status"] == "done"
     sent = llm.seen[-1]
     assert sent[-2]["tool_calls"][0]["id"] == sent[-1]["tool_call_id"] == "call_1_0"
+
+
+def test_step_note_once_near_the_end(tmp_path):
+    agent, llm, events = make_agent(tmp_path, [tool_reply(call("list_files", {})) for _ in range(8)] + [answer("ok")])
+    agent.max_turns = 10
+    assert agent.send("look around")["status"] == "done"
+    notes = [m["content"] for m in llm.seen[-1] if m["role"] == "user" and m["content"].startswith("[step note")]
+    assert len(notes) == 1 and "7 of 10 steps" in notes[0]
+
+
+def test_readme_run_commands_are_checked(tmp_path):
+    agent, llm, events = make_agent(tmp_path, [
+        tool_reply(call("write_file", {"path": "README.md", "content": "Run: `python -m app.main`\n"})),
+        answer("Done."),
+        tool_reply(call("write_file", {"path": "README.md", "content": "Run: `python app.py`\n"}),
+                   call("write_file", {"path": "app.py", "content": "print('app')\n"}, id="c2")),
+        answer("Fixed the README."),
+    ])
+    agent.review = False
+    result = agent.send("make an app")
+    sent_back = [m["content"] for m in llm.seen[-1] if m["role"] == "user" and "README" in m["content"]]
+    assert len(sent_back) == 1 and "python -m app.main" in sent_back[0]  # the README's run command failed
+    assert result["answer"] == "Fixed the README."

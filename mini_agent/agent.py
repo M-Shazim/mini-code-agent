@@ -9,7 +9,7 @@ from mini_agent.llm import cached_tokens
 from mini_agent.tools import TOOL_SPECS, render_tasks
 
 COST_LIMIT = 1.00  # USD, hard limit for one session
-MAX_TURNS = 60     # model calls per user message
+MAX_TURNS = 80     # model calls per user message (the cost limit is the real stop)
 CLAIM_CHECKS = 2   # times per message the app may send the agent back to fix a command it claimed works
 TASK_CHECKS = 2    # times per message the app may send the agent back because tasks are still open
 REVIEW_CHARS = 80_000  # most file text the reviewer is shown (about 20K tokens)
@@ -57,6 +57,7 @@ class Agent:
         self.last_prompt = 0     # prompt tokens of the latest call
         self.compacted_upto = 1  # messages before this index are already shrunk
         self.warned = False      # the budget note is sent once per session
+        self.turns_warned = False  # the same note for steps, once per message
         self.stop = stop  # threading.Event, set by the Stop button
         self.messages = [{"role": "system", "content": system_prompt}]
         self.review = review  # a second model call checks the work before it counts as done
@@ -68,6 +69,7 @@ class Agent:
         Returns a dict: status ('done', 'budget', 'max_turns', 'stopped'), turns, cost, answer."""
         messages = self.messages
         messages.append({"role": "user", "content": text})
+        self.turns_warned = False
         ran = set()  # commands the agent really ran for this message
         outputs = []  # (command, end of its output) for the reviewer
         checks_left = CLAIM_CHECKS
@@ -87,6 +89,13 @@ class Agent:
 
             if self.last_prompt > self.compact_at:
                 self._compact()
+            if (not self.turns_warned and turn > WARN_AT * self.max_turns and messages[-1]["role"] == "tool"):
+                self.turns_warned = True
+                self.on_event("check", f"step note sent: {turn - 1} of {self.max_turns} steps used")
+                messages.append({"role": "user", "content": (
+                    f"[step note from the app] You have used {turn - 1} of {self.max_turns} steps for this "
+                    "request. Check the most important things now (run the tests and the program), finish or "
+                    "drop the open tasks (say which), then give your final answer.")})
             if not self.warned and self.cost >= WARN_AT * self.cost_limit and messages[-1]["role"] == "tool":
                 self.warned = True
                 self.on_event("check", f"budget note sent: ${self.cost:.2f} of ${self.cost_limit:.2f} used")
@@ -121,7 +130,8 @@ class Agent:
                     self.on_event("check", f"{len(open_tasks)} task(s) still open, sent back to the agent")
                     messages.append({"role": "user", "content": _open_tasks_message(open_tasks)})
                     continue
-                failures = self._check_claims(message.get("content") or "", ran) if checks_left else []
+                claims = (message.get("content") or "") + "\n" + self._readme(changed)
+                failures = self._check_claims(claims, ran) if checks_left else []
                 if failures:
                     checks_left -= 1
                     messages.append({"role": "user", "content": _claims_message(failures)})
@@ -172,6 +182,12 @@ class Agent:
         elif name == "run_command":
             self.on_event("output", result[-800:])  # the end has the test summary
         return result
+
+    def _readme(self, changed):
+        """The README tells users how to run the project, so its commands are claims too (if it changed)."""
+        readme = next((p for p in changed if p.lower().endswith("readme.md")), None)
+        text = self.tools.run("read_file", {"path": readme}) if readme else ""
+        return "" if text.startswith("Error") else text
 
     def _check_claims(self, answer, ran):
         """Run the commands the answer tells the user to use, if the agent never ran them itself.
@@ -341,7 +357,7 @@ def _open_tasks_message(open_tasks):
 
 def _claims_message(failures):
     parts = [f"`{command}` gave:\n{output}" for command, output in failures]
-    return ("[automatic check by the app] Your answer tells the user to run commands you did not run for this "
+    return ("[automatic check by the app] Your answer or README tells the user to run commands you did not run for this "
             "request, so I ran them as written and they failed:\n\n" + "\n\n".join(parts) +
             "\n\nIf the command is a real instruction, fix the cause and check it. If it is only an example of "
             "the usage, write it as one (for example with <placeholders>). Then answer again.")
