@@ -342,3 +342,13 @@ def test_gui_probe_marks_empty_buttons(tmp_path):
     if "TclError" in out or "no display" in out.lower():
         pytest.skip("no display")
     assert "Radiobutton EMPTY" in out and out.count("EMPTY") == 2  # the line plus the summary
+
+
+def test_second_list_for_the_same_message_keeps_finished_tasks(tmp_path):
+    t = Tools(tmp_path)
+    t.update_tasks(tasks=[{"title": "Build", "status": "done"}, {"title": "Test", "status": "todo"}])
+    t.update_tasks(tasks=[{"title": "Test", "status": "doing"}, {"title": "README", "status": "todo"}])
+    assert [(x["title"], x["status"]) for x in t.read_tasks()] == [("Build", "done"), ("Test", "doing"), ("README", "todo")]
+    t.listed = False  # a new message: a new list replaces the old one
+    t.update_tasks(tasks=[{"title": "Other work", "status": "todo"}])
+    assert [x["title"] for x in t.read_tasks()] == ["Other work"]

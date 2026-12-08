@@ -68,7 +68,7 @@ TOOL_SPECS = [
         "function": {
             "name": "update_tasks",
             "description": "Your task list for the current request. Start a multi-step request by sending tasks: "
-                           "every requirement as its own specific, checkable task (this replaces any old list). "
+                           "every requirement as its own specific, checkable task (for a new request this replaces the old list; sent again for the same request, finished tasks are kept). "
                            "Then change single tasks with updates, e.g. [{\"index\": 2, \"status\": \"done\"}], "
                            "in the same reply as your next real tool call. New work that comes up later (fixes after a review) goes "
                            "in add, which keeps the list. You cannot finish while a task is todo "
@@ -263,6 +263,7 @@ class Tools:
         self.ask = ask
         self.allowed_outside = set()  # paths the user allowed "for this run"
         self.commands_allowed = False   # user chose "allow for this run" for commands
+        self.listed = False  # a task list was already sent for the current message
 
     # ---- path checks ----
 
@@ -388,6 +389,10 @@ class Tools:
                 if not isinstance(i, int) or not 1 <= i <= len(tasks):
                     raise ToolError(f"no task number {i}; the list has {len(tasks)} tasks (send tasks to start one)")
                 tasks[i - 1] = {**tasks[i - 1], "status": u.get("status"), "note": u.get("note", tasks[i - 1].get("note", ""))}
+        if isinstance(tasks, list) and updates is None and self.listed and old:
+            # re-planning the same request: keep what is already finished instead of losing it
+            titles = {" ".join(str(t.get("title", "")).split()) for t in tasks if isinstance(t, dict)}
+            tasks = [t for t in old if t["status"] in ("done", "dropped") and t["title"] not in titles] + tasks
         if add is not None:
             if not isinstance(add, list):
                 raise ToolError("add must be a list of {title}")
@@ -405,6 +410,7 @@ class Tools:
                 raise ToolError(f"task {i} is dropped: give the reason in note")
             clean.append({"title": " ".join(str(t["title"]).split()), "status": t["status"],
                           "note": " ".join(str(t.get("note", "")).split())})
+        self.listed = True
         path = self.root / TASKS_FILE
         path.parent.mkdir(exist_ok=True)
         path.write_text(json.dumps(clean, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -78,6 +78,7 @@ class Agent:
         changed = self.changed = []  # files written or edited for this message, in order
         self.last_test = ""
         planned = False  # the task list is only enforced if it was set for this message
+        self.tools.listed = False  # a second full list for this message keeps the tasks already finished
         last_text = ""  # the agent's latest message, kept as the answer even if the run stops early
         for turn in range(1, self.max_turns + 1):
             if self.stop is not None and self.stop.is_set():
