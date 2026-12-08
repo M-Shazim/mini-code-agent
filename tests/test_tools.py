@@ -322,3 +322,23 @@ def test_guard_knows_python_in_folders_with_spaces():
     assert is_python("python -m pytest")
     assert not is_python('"C:\\Program Files\\Git\\bin\\bash.exe" -c "ls"')
     assert not is_python("cmd.exe /c dir")
+
+
+def test_update_tasks_add_keeps_the_list(tmp_path):
+    t = Tools(tmp_path)
+    t.update_tasks(tasks=[{"title": "A", "status": "done"}, {"title": "B", "status": "done"}])
+    out = t.update_tasks(add=[{"title": "Fix review issue 1"}])
+    assert [x["title"] for x in t.read_tasks()] == ["A", "B", "Fix review issue 1"]
+    assert t.read_tasks()[2]["status"] == "todo" and "3 tasks" in out
+    t.update_tasks(updates=[{"index": 3, "status": "done"}], add=[{"title": "C", "status": "in_progress"}])
+    assert [x["status"] for x in t.read_tasks()] == ["done", "done", "done", "doing"]
+
+
+def test_gui_probe_marks_empty_buttons(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import tkinter as tk\nr = tk.Tk()\ntk.Radiobutton(r, text='3/4', value=1).pack()\n"
+        "tk.Radiobutton(r, text='', value=2).pack()\ntk.Button(r, text='OK').pack()\nr.mainloop()\n")
+    out = Tools(tmp_path, ask=lambda q: "run").run("run_command", {"command": "python app.py", "timeout": 30, "inspect_gui": True})
+    if "TclError" in out or "no display" in out.lower():
+        pytest.skip("no display")
+    assert "Radiobutton EMPTY" in out and out.count("EMPTY") == 2  # the line plus the summary

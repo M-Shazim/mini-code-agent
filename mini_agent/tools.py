@@ -70,7 +70,8 @@ TOOL_SPECS = [
             "description": "Your task list for the current request. Start a multi-step request by sending tasks: "
                            "every requirement as its own specific, checkable task (this replaces any old list). "
                            "Then change single tasks with updates, e.g. [{\"index\": 2, \"status\": \"done\"}], "
-                           "in the same reply as your next real tool call. You cannot finish while a task is todo "
+                           "in the same reply as your next real tool call. New work that comes up later (fixes after a review) goes "
+                           "in add, which keeps the list. You cannot finish while a task is todo "
                            "or doing: finish it, or mark it dropped with the reason in note.",
             "parameters": {
                 "type": "object",
@@ -98,6 +99,11 @@ TOOL_SPECS = [
                             },
                             "required": ["index", "status"],
                         },
+                    },
+                    "add": {
+                        "type": "array",
+                        "description": "new tasks to append to the current list (title, optional status)",
+                        "items": {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]},
                     },
                 },
             },
@@ -364,12 +370,12 @@ class Tools:
         p.write_text(text.replace(old_text, new_text, 1), encoding="utf-8")
         return f"edited {path}"
 
-    def update_tasks(self, tasks=None, updates=None):
+    def update_tasks(self, tasks=None, updates=None, add=None):
         old = self.read_tasks()
         if isinstance(tasks, list) and old and tasks and all(
                 isinstance(t, dict) and not t.get("title") and (t.get("index") or t.get("id")) for t in tasks):
             updates, tasks = [{**t, "index": t.get("index") or t.get("id")} for t in tasks], None  # meant updates
-        for item in (tasks or []) + (updates or []):
+        for item in (tasks or []) + (updates or []) + (add if isinstance(add, list) else []):
             if isinstance(item, dict) and str(item.get("status", "")).lower() in STATUS_ALIASES:
                 item["status"] = STATUS_ALIASES[str(item["status"]).lower()]
         if tasks is None and updates is not None:
@@ -382,6 +388,11 @@ class Tools:
                 if not isinstance(i, int) or not 1 <= i <= len(tasks):
                     raise ToolError(f"no task number {i}; the list has {len(tasks)} tasks (send tasks to start one)")
                 tasks[i - 1] = {**tasks[i - 1], "status": u.get("status"), "note": u.get("note", tasks[i - 1].get("note", ""))}
+        if add is not None:
+            if not isinstance(add, list):
+                raise ToolError("add must be a list of {title}")
+            tasks = (tasks if tasks is not None else self.read_tasks()) + [
+                {"status": "todo", **t} if isinstance(t, dict) else t for t in add]
         if not isinstance(tasks, list):
             raise ToolError("send tasks (a list of {title, status, note}) or updates (a list of {index, status})")
         clean = []

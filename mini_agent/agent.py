@@ -345,7 +345,7 @@ def _arg(raw_args, key):
 
 def _review_message(issues):
     return ("[review by the app] A second model call reviewed your changes with fresh eyes and found:\n\n"
-            + issues + "\n\nFix each real issue (update your task list), check the fixes, then answer again. "
+            + issues + "\n\nFix each real issue (add it to your task list with update_tasks add), check the fixes, then answer again. "
             "If an issue is wrong, say why in your answer.")
 
 

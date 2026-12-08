@@ -29,6 +29,9 @@ FLAGS = {"-u", "-B", "-q", "-s", "-S", "-E", "-I", "-O", "-OO", "-b", "-d", "-v"
 FLAGS_WITH_VALUE = {"-W", "-X"}
 PROBE_WAIT_MS = 1500  # time for the window to settle before it is described
 PROBE_LINES = 150
+# widgets a user reads or clicks: shown without text or image they are usually leftovers (unused slots)
+LABELLED = {"Button", "TButton", "Radiobutton", "TRadiobutton", "Checkbutton", "TCheckbutton",
+            "Menubutton", "TMenubutton"}
 
 
 def make_hook(root):
@@ -119,7 +122,7 @@ def _text_of(w):
 
 def describe(root):
     """One line per visible widget: indent, class, text, position and size."""
-    lines, cut_off = [], []
+    lines, cut_off, empty = [], [], []
 
     def walk(w, depth):
         if not w.winfo_ismapped():
@@ -130,8 +133,12 @@ def describe(root):
             return  # hidden (never placed, pack_forget, withdrawn): the user does not see it or its children
         title = f" title={w.title()!r}" if hasattr(w, "title") and w.winfo_toplevel() is w else ""
         text = _text_of(w)
-        lines.append(f"{'  ' * depth}{w.winfo_class()}{title}{' ' + repr(text) if text else ''} "
-                     f"at {w.winfo_x()},{w.winfo_y()} size {w.winfo_width()}x{w.winfo_height()}")
+        blank = w.winfo_class() in LABELLED and not text and not _has_image(w)
+        place = f"at {w.winfo_x()},{w.winfo_y()} size {w.winfo_width()}x{w.winfo_height()}"
+        if blank:
+            empty.append(f"{w.winfo_class()} {place}")
+        lines.append(f"{'  ' * depth}{w.winfo_class()}{title}{' ' + repr(text) if text else ''}"
+                     f"{' EMPTY' if blank else ''} {place}")
         for child in w.winfo_children():
             walk(child, depth + 1)
 
@@ -141,7 +148,17 @@ def describe(root):
     if cut_off:
         lines.append(f"NOT SHOWN, no room in the {root.winfo_width()}x{root.winfo_height()} window "
                      f"(packed/gridded but cut off): " + "; ".join(cut_off[:10]))
+    if empty:
+        lines.append(f"EMPTY, shown with no text or image (leftovers the user can see and click?): "
+                     + "; ".join(empty[:10]))
     return "\n".join(lines) or "(nothing visible: the main window is hidden or empty)"
+
+
+def _has_image(w):
+    try:
+        return bool(str(w.cget("image")))
+    except Exception:  # widget has no image option
+        return False
 
 
 def _find(w, text):
