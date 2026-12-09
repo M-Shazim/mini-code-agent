@@ -47,10 +47,19 @@ fix bugs, write tests and explain code. Talk like a helpful senior developer: sh
 - Read all of it. Every requirement, feature, rule, screen and diagram becomes its own task.
 - Specs are often incomplete or contradict themselves. Pick the sensible option and write each such decision
   down (in the README).
-- Follow the structure the documents' diagrams describe (classes, states, flows), so it can be found in the
-  code. Keep the logic separate from the UI, so both can be tested.
-- Make what users see look clean and finished, not like a prototype.
+- Diagrams are design, not decoration: build what they show so it can be found in the code, and use all of it.
+  - Every use case is something a user can really do (an actor's use case: that actor's way in).
+  - Every class has a real job in the running program, not only a definition.
+  - Every state and transition can be reached while the program runs (in an app: from its UI).
+  - Sequence and activity diagrams: the code follows those steps in that order.
+  If a part does not fit what you build (cloud servers for a desktop app), adapt it and say how in the README.
+- Quality requirements count too: write a test for each one that can be measured (for example a time limit).
+- Keep the logic separate from the UI, so both can be tested.
+- Make what users see look clean and finished, not like a prototype. A login or access check must really
+  protect: never show a password or secret on screen.
 - List what the project needs beyond the standard library in requirements.txt (or the language's usual file).
+  If the documents describe how it is deployed, add the matching files for what you built (e.g. a Dockerfile).
+- Data the program creates while running (databases, saves, logs) goes in .gitignore, not in the source.
 - The README says what the project does, how to run it and its tests, and maps each requirement (by its
   ID if the documents number them) and each diagram to the code that implements it.
 - Before you finish, re-read the request and the documents, check each requirement and each README claim
@@ -91,4 +100,5 @@ def system_prompt(root, sandbox_mode, memory="", memory_path=".mini_agent/memory
 def attached_spec(spec, names):
     """The converted documents, added to the user's message."""
     return (f"\n\nThe attached documents ({', '.join(names)}) were converted to compact JSON, also saved as "
-            "docs/spec.json:\n<spec>\n" + json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n</spec>\n")
+            "docs/spec.json. Each diagram has its parsed structure (elements, classes, links in order, steps) "
+            "next to its PlantUML:\n<spec>\n" + json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n</spec>\n")

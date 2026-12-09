@@ -79,6 +79,22 @@ def find_doc_pair(paths):
     return str(doc), str(view)
 
 
+APP_IGNORES = (".mini_agent/", ".tmp/", "__pycache__/")
+
+
+def ignore_app_files(workspace):
+    """Keep the app's own folders out of the project's git: add them to .gitignore (kept if it exists)."""
+    path = Path(workspace) / ".gitignore"
+    if not any(Path(workspace).iterdir()):
+        return
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    have = {line.strip() for line in text.splitlines()}
+    missing = [entry for entry in APP_IGNORES if entry not in have and entry.rstrip("/") not in have]
+    if missing:
+        path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + "\n".join(missing) + "\n",
+                        encoding="utf-8")
+
+
 class Session:
     def __init__(self, workspace, llm, ask=None, on_event=None, cost_limit=1.00, chat_id=None):
         self.workspace = Path(workspace).resolve()
@@ -174,6 +190,7 @@ class Session:
         finally:
             self.save()  # keep the chat even if the model call failed
             shutil.rmtree(self.workspace / ".tmp", ignore_errors=True)  # temp files from commands
+            ignore_app_files(self.workspace)
         result["seconds"] = round(time.time() - started)
         stopped = result["status"] != "done"
         if stopped or (read_memory(self.workspace) == notes_before and result["turns"] > 1):

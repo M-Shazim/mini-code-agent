@@ -167,3 +167,12 @@ def test_stopped_run_leaves_facts_and_a_saved_chat(tmp_path):
     note = read_memory(ws)
     assert "stopped early (max_turns) after 2 steps" in note and "files changed: test_a.py" in note
     assert "last test run: 1 passed" in note
+
+
+def test_app_folders_are_git_ignored(tmp_path):
+    from mini_agent.runner import ignore_app_files
+    (tmp_path / ".gitignore").write_text("data.db\n__pycache__")
+    ignore_app_files(tmp_path)
+    assert (tmp_path / ".gitignore").read_text() == "data.db\n__pycache__\n.mini_agent/\n.tmp/\n"
+    ignore_app_files(tmp_path)  # nothing added twice
+    assert (tmp_path / ".gitignore").read_text().count(".tmp/") == 1
