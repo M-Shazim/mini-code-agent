@@ -89,9 +89,13 @@ The task recommends turning the documents into structured JSON first. `docs_to_j
 without a model, so it is free and gives the same output every time:
 
 - the architecture document becomes sections, tables (as rows) and code blocks;
-- each PlantUML diagram is parsed into its elements (actors, use cases, classes, states, components),
-  class fields and methods, links in order (relations, transitions, sequence messages) and activity
-  steps, with the original PlantUML kept next to it.
+- each diagram, PlantUML or Mermaid (class, state, sequence, flowchart, ER), wherever it is in the
+  files, is parsed into its elements (actors, use cases, classes, states, components, packages and what
+  is inside them), class fields and methods, links in order (relations with their type and
+  multiplicity, transitions, sequence messages with their alt/loop group) and activity steps. The
+  original text is kept next to it, and lines the parser does not know are listed, not dropped.
+
+It takes any number of markdown files; the two Space Fractions files are just one case.
 
 The JSON is attached to the user's message and saved as `docs/spec.json` in the project. The prompt asks
 the agent to use every part of the diagrams: every use case reachable by a user, every class with a real

@@ -101,4 +101,4 @@ def attached_spec(spec, names):
     """The converted documents, added to the user's message."""
     return (f"\n\nThe attached documents ({', '.join(names)}) were converted to compact JSON, also saved as "
             "docs/spec.json. Each diagram has its parsed structure (elements, classes, links in order, steps) "
-            "next to its PlantUML:\n<spec>\n" + json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n</spec>\n")
+            "next to its source:\n<spec>\n" + json.dumps(spec, ensure_ascii=False, separators=(",", ":")) + "\n</spec>\n")

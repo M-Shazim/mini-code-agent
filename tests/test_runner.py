@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from mini_agent.prompts import attached_spec, system_prompt
-from mini_agent.runner import Session, find_doc_pair, run_job
+from mini_agent.runner import Session, find_docs, run_job
 from tests.test_agent import FakeLLM, answer, call, tool_reply
 
 EXAMPLE = Path(__file__).parent.parent / "examples" / "space_fractions"
@@ -24,12 +24,12 @@ def test_prompts():
     assert '"name":"ClassDiagram"' in spec and "doc.md, view.md" in spec
 
 
-def test_find_doc_pair(tmp_path):
-    assert find_doc_pair([str(VIEW), str(DOC)]) == (str(DOC), str(VIEW))
-    assert find_doc_pair([str(DOC)]) is None
+def test_find_docs(tmp_path):
+    assert find_docs([str(VIEW), str(DOC)]) == (str(DOC), str(VIEW))
+    assert find_docs([str(DOC)]) is None
     other = tmp_path / "notes.md"
     other.write_text("no diagrams")
-    assert find_doc_pair([str(DOC), str(other)]) is None  # neither has @startuml
+    assert find_docs([str(DOC), str(other)]) is None  # neither has @startuml
 
 
 def test_build_from_docs(tmp_path):
@@ -176,3 +176,11 @@ def test_app_folders_are_git_ignored(tmp_path):
     assert (tmp_path / ".gitignore").read_text() == "data.db\n__pycache__\n.mini_agent/\n.tmp/\n"
     ignore_app_files(tmp_path)  # nothing added twice
     assert (tmp_path / ".gitignore").read_text().count(".tmp/") == 1
+
+
+def test_find_docs_mermaid_and_more_files(tmp_path):
+    a, b, c = tmp_path / "req.md", tmp_path / "flow.md", tmp_path / "data.txt"
+    a.write_text("# Requirements\n- R1")
+    b.write_text("```mermaid\nflowchart TD\nA --> B\n```")
+    c.write_text("x")
+    assert find_docs([str(b), str(a), str(c)]) == (str(a), str(b))

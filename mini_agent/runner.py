@@ -11,7 +11,7 @@ from pathlib import Path
 
 from mini_agent import sandbox
 from mini_agent.agent import Agent
-from mini_agent.docs_to_json import build_spec
+from mini_agent.docs_to_json import build_spec, has_diagram
 from mini_agent.prompts import attached_spec, system_prompt
 from mini_agent.tools import MEMORY_FILE, Tools
 
@@ -66,17 +66,14 @@ def delete_chat(chat_id):
     (chats_dir() / f"{chat_id}.json").unlink(missing_ok=True)
 
 
-def find_doc_pair(paths):
-    """If the attachments are an architecture doc + a views file (with @startuml), return (doc, view)."""
-    md = [Path(p) for p in paths if str(p).lower().endswith(".md") and Path(p).is_file()]
-    if len(md) != 2:
+def find_docs(paths):
+    """Attached markdown files to convert to a JSON spec: all of them, if at least one holds a diagram
+    (PlantUML or Mermaid). Files without diagrams come first."""
+    md = [Path(p) for p in paths if str(p).lower().endswith((".md", ".markdown")) and Path(p).is_file()]
+    with_diagrams = [p for p in md if has_diagram(p.read_text(encoding="utf-8", errors="replace"))]
+    if not with_diagrams:
         return None
-    has_uml = [("@startuml" in p.read_text(encoding="utf-8", errors="replace")) for p in md]
-    if has_uml.count(True) != 1:
-        return None
-    view = md[has_uml.index(True)]
-    doc = md[has_uml.index(False)]
-    return str(doc), str(view)
+    return tuple(str(p) for p in md if p not in with_diagrams) + tuple(str(p) for p in with_diagrams)
 
 
 APP_IGNORES = (".mini_agent/", ".tmp/", "__pycache__/")
@@ -150,18 +147,21 @@ class Session:
         for path in attachments:
             self.tools.allowed_outside.add(Path(path))  # the user handed these over, no need to ask
 
-        pair = find_doc_pair(attachments)
+        pair = find_docs(attachments)
         if pair:
             # architecture docs: preprocess to JSON first (no model needed), keep a copy in the project
             spec = build_spec(*pair)
             (self.workspace / "docs").mkdir(exist_ok=True)
             (self.workspace / "docs" / "spec.json").write_text(
                 json.dumps(spec, indent=1, ensure_ascii=False), encoding="utf-8")
-            self._event("spec", f"converted {Path(pair[0]).name} + {Path(pair[1]).name} -> docs/spec.json "
+            self._event("spec", f"converted {' + '.join(Path(p).name for p in pair)} -> docs/spec.json "
                                 f"({len(spec['architecture'])} sections, {len(spec['diagrams'])} diagrams)")
             # the user's words say what to build; the documents only come along, in a compact form
             message = (text.strip() or "Build what the attached documents describe.") + attached_spec(
                 spec, [Path(p).name for p in pair])
+            others = [a for a in attachments if a not in pair]
+            if others:
+                message += "\n\nOther attached files:\n" + "\n".join(others)
         else:
             message = text
             if attachments:
