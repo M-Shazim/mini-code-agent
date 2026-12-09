@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+data/*.json
+data/*.tmp
+.mini_agent/
+.tmp/
