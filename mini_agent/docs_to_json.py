@@ -12,6 +12,83 @@ FENCE = re.compile(r"^```\s*(\w*)\s*$")
 DIAGRAM_ITEM = re.compile(r"^\d+\.\s+(\w+)\s+[—-]+\s+(.*)$")  # e.g. "2. Class — Logic View: Class Diagram"
 UML_NAME = re.compile(r"@startuml\s+(\S+)")
 
+# ---- PlantUML: the structure of a diagram, so nothing in it is overlooked ----
+ELEMENT_KINDS = ("actor", "usecase", "class", "abstract", "interface", "enum", "entity", "state", "participant",
+                 "package", "artifact", "node", "component", "database", "rectangle", "object", "boundary",
+                 "control", "collections", "queue", "folder", "frame", "cloud")
+ELEMENT = re.compile(r'^(%s)\b\s+(?:"([^"]+)"|(\(?[\w.]+\)?))(?:\s+as\s+(?:"([^"]+)"|\(?([\w.]+)\)?))?'
+                     % "|".join(ELEMENT_KINDS))
+# A --> B : label   (any arrow made of - . < > * o | and an optional direction word)
+LINK = re.compile(r'^("[^"]+"|\(?[\w.\[\]*]+\)?)\s*([<*o|]*[-.]+(?:\w+[-.]+)?[>*o|]*>?)\s*'
+                  r'("[^"]+"|\(?[\w.\[\]*]+\)?)\s*(?::\s*(.*))?$')
+MEMBER = re.compile(r"^([+\-#~])?\s*(.+)$")
+VISIBILITY = {"+": "public", "-": "private", "#": "protected", "~": "package"}
+
+
+def _name(token):
+    return token.strip().strip('"').strip("()")
+
+
+def parse_plantuml(uml):
+    """Elements, class members, links (in order) and activity steps of one PlantUML diagram."""
+    elements, classes, links, steps, notes = [], {}, [], [], []
+    aliases = {}
+    current = None  # class whose body is open
+    for raw in uml.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("'", "@", "left to right", "top to bottom", "skinparam", "hide ", "!")):
+            continue
+        if current is not None:
+            if line.startswith("}"):
+                current = None
+                continue
+            if line.startswith(("class ", "state ")):  # nested declarations (packages) end the member list
+                current = None
+            else:
+                vis, text = MEMBER.match(line).groups()
+                member = {"name": text}
+                if vis:
+                    member["visibility"] = VISIBILITY[vis]
+                classes[current]["methods" if "(" in text else "fields"].append(member)
+                continue
+        m = ELEMENT.match(line)
+        if m:
+            kind, quoted, plain, alias_q, alias_p = m.groups()
+            # the quoted text is the label, the bare word the id: X as "Label", "Label" as X, A as (B)
+            if quoted:
+                label, name = quoted, alias_p or alias_q or quoted
+            elif alias_q:
+                label, name = alias_q, _name(plain)
+            else:
+                label, name = _name(plain), alias_p or _name(plain)
+            aliases[label] = name
+            item = {"kind": kind, "name": name}
+            if label != name:
+                item["label"] = label
+            elements.append(item)
+            if kind in ("class", "abstract", "interface", "enum", "entity") and line.rstrip().endswith("{"):
+                current = name
+                classes[name] = {"fields": [], "methods": []}
+            continue
+        if line.startswith("note"):
+            notes.append(line.split(":", 1)[1].strip() if ":" in line else line)
+            continue
+        m = LINK.match(line)
+        if m:
+            a, arrow, b, label = m.groups()
+            link = {"from": aliases.get(_name(a), _name(a)), "to": aliases.get(_name(b), _name(b)), "arrow": arrow}
+            if label:
+                link["label"] = label.strip()
+            links.append(link)
+            continue
+        if line.startswith(":") and line.endswith(";"):
+            steps.append(line[1:-1].strip())
+        elif re.match(r"^(start|stop|end|else|endif|endwhile|fork|end fork|repeat)\b", line) or \
+                re.match(r"^(if|elseif|while|repeat while)\s*\(", line):
+            steps.append(line)
+    out = {"elements": elements, "classes": classes, "links": links, "steps": steps, "notes": notes}
+    return {k: v for k, v in out.items() if v}
+
 
 def read_lines(path):
     return Path(path).read_text(encoding="utf-8").replace("\r\n", "\n").split("\n")
@@ -105,6 +182,7 @@ def parse_views(lines):
                 "view": view,
                 "kind": kind,
                 "title": title,
+                **parse_plantuml(uml),
                 "plantuml": uml,
             })
         i += 1
