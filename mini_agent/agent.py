@@ -31,6 +31,9 @@ last commands it ran with their output, and its final answer.
 
 Find real problems only, within what the request asks for:
 - requirements from the request that are missing or only half done,
+- parts of attached diagrams the program does not really have: a use case users cannot do, a class with no
+  real job, a state or transition that can never be reached while it runs,
+- secrets shown to users (a password printed on a login screen),
 - things the final answer or README claims that the code does not do,
 - bugs a user would hit (crashes, wrong results, screens or states that never change, data that is not saved),
 - tests that do not really check what they claim.
