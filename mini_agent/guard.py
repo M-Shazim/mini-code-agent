@@ -159,8 +159,8 @@ def describe(root):
         if blank:
             empty.append(f"{w.winfo_class()} {place}")
         lines.append(f"{'  ' * depth}{w.winfo_class()}{title}{' ' + repr(text) if text else ''}"
-                     f"{' EMPTY' if blank else ''} {place}")
-        for child in w.winfo_children():
+                     f"{' EMPTY' if blank else ''}{' DISABLED' if _disabled(w) else ''} {place}")
+        for child in _uncovered(w):
             walk(child, depth + 1)
 
     walk(root, 0)
@@ -175,11 +175,39 @@ def describe(root):
     return "\n".join(lines) or "(nothing visible: the main window is hidden or empty)"
 
 
+def _disabled(w):
+    try:
+        return str(w.cget("state")) == "disabled" or w.instate(["disabled"])
+    except Exception:  # no state option, or not a ttk widget
+        return False
+
+
 def _has_image(w):
     try:
         return bool(str(w.cget("image")))
     except Exception:  # widget has no image option
         return False
+
+
+def _uncovered(w):
+    """Children that are not hidden under a sibling. Screens are often stacked in one place and the
+    current one raised (tkraise): all are mapped, but only the top one is seen. Tk lists siblings
+    lowest first, so a child is covered when a later sibling's area contains all of its own."""
+    kids = list(w.winfo_children())
+    boxes = []
+    for k in kids:
+        try:
+            top = k.winfo_toplevel() is k  # separate windows do not cover anything
+            boxes.append(None if top or not k.winfo_ismapped() else
+                         (k.winfo_x(), k.winfo_y(), k.winfo_x() + k.winfo_width(), k.winfo_y() + k.winfo_height()))
+        except Exception:
+            boxes.append(None)
+
+    def covers(big, small):
+        return big[0] <= small[0] and big[1] <= small[1] and big[2] >= small[2] and big[3] >= small[3]
+
+    return [k for i, k in enumerate(kids)
+            if boxes[i] is None or not any(b and covers(b, boxes[i]) for b in boxes[i + 1:])]
 
 
 def _find(w, text):
@@ -189,7 +217,7 @@ def _find(w, text):
                 return w
         except Exception:
             pass
-        for child in w.winfo_children():
+        for child in _uncovered(w):
             found = _find(child, text)
             if found is not None:
                 return found

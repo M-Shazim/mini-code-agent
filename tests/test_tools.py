@@ -362,3 +362,23 @@ def test_children_get_current_std_fds(monkeypatch):
     guard.children_get_current_std_fds()
     subprocess.Popen(["x"], stdout=subprocess.PIPE)
     assert seen["stdin"] == 0 and seen["stdout"] == subprocess.PIPE and seen["stderr"] == 2
+
+
+def test_gui_probe_shows_only_the_raised_screen(tmp_path):
+    (tmp_path / "app.py").write_text(
+        "import tkinter as tk\nr = tk.Tk()\nr.geometry('300x200')\nr.grid_rowconfigure(0, weight=1)\n"
+        "r.grid_columnconfigure(0, weight=1)\nscreens = {}\n"
+        "for name in ('Menu', 'Game'):\n"
+        "    f = tk.Frame(r)\n    f.grid(row=0, column=0, sticky='nsew')\n"
+        "    tk.Label(f, text=name + ' screen').pack()\n    screens[name] = f\n"
+        "tk.Button(screens['Menu'], text='Play', command=lambda: screens['Game'].tkraise()).pack()\n"
+        "tk.Button(screens['Game'], text='Wait', state='disabled').pack()\n"
+        "screens['Menu'].tkraise()\nr.mainloop()\n")
+    out = Tools(tmp_path, ask=lambda q: "run").run(
+        "run_command", {"command": "python app.py", "timeout": 30, "inspect_gui": True, "click": ["Play"]})
+    if "TclError" in out or "no display" in out.lower():
+        pytest.skip("no display")
+    first, second = out.split("after clicking 'Play'")
+    assert "Menu screen" in first and "Game screen" not in first and "Wait" not in first
+    assert "Game screen" in second and "Menu screen" not in second
+    assert "Button 'Wait' DISABLED" in second
